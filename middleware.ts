@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { updateSession } from "@/lib/supabase/middleware";
+import { isLaunched, isLaunchGatedPath } from "@/lib/launch";
 
 // Routes that require a valid Supabase session (staff-only).
 // Unauthenticated visitors are redirected to /login?next=<path>.
@@ -29,6 +30,22 @@ function loginRedirect(req: NextRequest): NextResponse {
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
+
+  // ── Pre-launch marketing gate ─────────────────────────────────────────────
+  // Before LAUNCH_AT, public marketing pages (/, /pricing, …) render the
+  // locked countdown instead. This runs BEFORE any auth logic and only
+  // touches isLaunchGatedPath() routes — /login, /portal, /signup, /api,
+  // /onboarding, /auth, and all staff routes are never intercepted, so
+  // existing gyms keep working through launch night.
+  if (!isLaunched() && isLaunchGatedPath(pathname)) {
+    const url = req.nextUrl.clone();
+    url.pathname = "/launch";
+    url.search = "";
+    const res = NextResponse.rewrite(url);
+    // Never let an edge/CDN cache the locked page past the launch moment.
+    res.headers.set("Cache-Control", "no-store");
+    return res;
+  }
 
   const isProtected = PROTECTED_PREFIXES.some(
     (p) => pathname === p || pathname.startsWith(p + "/")
@@ -72,6 +89,12 @@ export async function middleware(req: NextRequest) {
 
 export const config = {
   matcher: [
+    // Public marketing routes (pre-launch gate)
+    "/",
+    "/pricing",
+    "/pricing/:path*",
+    "/launch",
+    // Staff routes (auth gate)
     "/dashboard",
     "/dashboard/:path*",
     "/leads",
