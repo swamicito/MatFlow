@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentGymId } from "@/lib/auth/current-gym";
+import { isPlatformAdmin } from "@/lib/auth/platform-admin";
 import { can, type Permission } from "@/lib/permissions";
 import type { UserRole } from "@/lib/supabase/types";
 
@@ -18,14 +19,19 @@ export const ROLE_COOKIE = "mf-role";
  */
 export async function getCurrentRole(): Promise<UserRole> {
   try {
+    const gymId = await getCurrentGymId();
+    if (!gymId) return "front_desk";
+
+    // Platform admins operate with full owner permissions inside the selected
+    // gym only. This is a request-scoped override; their user_gyms row (or lack
+    // of one) is intentionally left untouched so the real owner is preserved.
+    if (await isPlatformAdmin()) return "owner";
+
     const supabase = await createClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
     if (!user) return "front_desk";
-
-    const gymId = await getCurrentGymId();
-    if (!gymId) return "front_desk";
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const admin = createAdminClient() as any;
