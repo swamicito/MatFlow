@@ -5,7 +5,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentGymId } from "@/lib/auth/current-gym";
 import { requirePermission } from "@/lib/auth/current-role";
 import { INTERVALS } from "@/lib/billing";
-import { stripeStatusToDb } from "@/lib/stripe";
+import { sendEmail } from "@/lib/messaging";
+import { formatMoney } from "@/lib/billing";
 import {
   ensureConnectedCustomer,
   ensureConnectedPrice,
@@ -34,6 +35,9 @@ function validatePlan(input: any): string | null {
     return "Price must be a non-negative integer (in cents).";
   }
   if (!INTERVALS.includes(input.interval)) return "Invalid interval.";
+  if (!["card", "cash", "zelle"].includes(input.payment_method ?? "card")) {
+    return "Invalid payment method.";
+  }
   return null;
 }
 
@@ -55,6 +59,7 @@ export async function createPlan(input: any): Promise<ActionResult> {
       name: input.name.trim(),
       price_cents: Math.round(input.price_cents),
       interval: input.interval,
+      payment_method: input.payment_method ?? "card",
       description: input.description?.trim() || null,
     });
 
@@ -100,6 +105,7 @@ export async function updatePlan(id: string, input: any): Promise<ActionResult> 
         name: input.name.trim(),
         price_cents: Math.round(input.price_cents),
         interval: input.interval,
+        payment_method: input.payment_method ?? "card",
         description: input.description?.trim() || null,
       })
       .eq("id", id)
@@ -179,11 +185,6 @@ export async function subscribeStudent(input: any): Promise<ActionResult> {
   const gymId = await getCurrentGymId();
   if (!gymId) return { ok: false, error: "No active gym." };
 
-  const conn = await requireConnectedGym(gymId);
-  if (!conn.ok) return { ok: false, error: conn.error };
-  const { gym, stripe } = conn;
-  const opts = { stripeAccount: gym.stripe_account_id };
-
   const supabase = createAdminClient() as any;
 
   const [{ data: student }, { data: plan }] = await Promise.all([
@@ -195,7 +196,7 @@ export async function subscribeStudent(input: any): Promise<ActionResult> {
       .maybeSingle(),
     supabase
       .from("membership_plans")
-      .select("id, name, price_cents, interval, stripe_product_id, stripe_price_id")
+      .select("id, name, price_cents, interval, payment_method, stripe_product_id, stripe_price_id")
       .eq("id", input.plan_id)
       .eq("gym_id", gymId)
       .maybeSingle(),
@@ -228,6 +229,41 @@ export async function subscribeStudent(input: any): Promise<ActionResult> {
 
   const effectiveCents = customCents ?? plan.price_cents;
 
+  if (plan.payment_method === "cash" || plan.payment_method === "zelle") {
+    const start = new Date();
+    const end = new Date(start);
+    if (plan.interval === "week") end.setDate(end.getDate() + 7);
+    else if (plan.interval === "quarter") end.setMonth(end.getMonth() + 3);
+    else if (plan.interval === "year") end.setFullYear(end.getFullYear() + 1);
+    else end.setMonth(end.getMonth() + 1);
+
+    const { error: insErr } = await supabase.from("memberships").insert({
+      student_id: student.id,
+      plan_id: plan.id,
+      custom_price_cents: customCents,
+      stripe_subscription_id: null,
+      stripe_price_id: null,
+      payment_method: plan.payment_method,
+      manual_payment_status: "unpaid",
+      manual_period_start: start.toISOString().slice(0, 10),
+      manual_period_end: end.toISOString().slice(0, 10),
+      status: "active",
+      start_date: start.toISOString().slice(0, 10),
+      current_period_end: end.toISOString(),
+      cancel_at_period_end: false,
+    });
+    if (insErr) return { ok: false, error: `Failed to save membership: ${insErr.message}` };
+
+    revalidatePath("/billing");
+    revalidatePath("/students");
+    return { ok: true };
+  }
+
+  const conn = await requireConnectedGym(gymId);
+  if (!conn.ok) return { ok: false, error: conn.error };
+  const { gym, stripe } = conn;
+  const opts = { stripeAccount: gym.stripe_account_id };
+
   try {
     // ── Free / $0 plan: no Stripe subscription at all ────────────────────────
     // Nothing to collect, so the membership is a Trial rather than Active.
@@ -239,6 +275,7 @@ export async function subscribeStudent(input: any): Promise<ActionResult> {
         stripe_subscription_id: null,
         stripe_price_id: null,
         status: "trialing",
+        payment_method: plan.payment_method ?? "card",
         start_date: new Date().toISOString().slice(0, 10),
         current_period_end: null,
         cancel_at_period_end: false,
@@ -293,6 +330,7 @@ export async function subscribeStudent(input: any): Promise<ActionResult> {
       stripe_subscription_id: subscription.id,
       stripe_price_id: priceId,
       status: firstInvoicePaid ? "active" : "pending",
+      payment_method: "card",
       start_date: new Date().toISOString().slice(0, 10),
       current_period_end: periodEndUnix
         ? new Date(periodEndUnix * 1000).toISOString()
@@ -328,11 +366,6 @@ export async function cancelSubscription(
   const gymId = await getCurrentGymId();
   if (!gymId) return { ok: false, error: "No active gym." };
 
-  const conn = await requireConnectedGym(gymId);
-  if (!conn.ok) return { ok: false, error: conn.error };
-  const { gym, stripe } = conn;
-  const opts = { stripeAccount: gym.stripe_account_id };
-
   const supabase = createAdminClient() as any;
 
   // Scope through students so a caller can't cancel another gym's membership.
@@ -347,6 +380,10 @@ export async function cancelSubscription(
 
   try {
     if (membership.stripe_subscription_id) {
+      const conn = await requireConnectedGym(gymId);
+      if (!conn.ok) return { ok: false, error: conn.error };
+      const { gym, stripe } = conn;
+      const opts = { stripeAccount: gym.stripe_account_id };
       if (immediate) {
         await stripe.subscriptions.cancel(membership.stripe_subscription_id, {}, opts);
         await supabase
@@ -392,11 +429,6 @@ export async function retryPayment(membership_id: string): Promise<ActionResult>
   const gymId = await getCurrentGymId();
   if (!gymId) return { ok: false, error: "No active gym." };
 
-  const conn = await requireConnectedGym(gymId);
-  if (!conn.ok) return { ok: false, error: conn.error };
-  const { gym, stripe } = conn;
-  const opts = { stripeAccount: gym.stripe_account_id };
-
   const supabase = createAdminClient() as any;
   const { data: membership } = await supabase
     .from("memberships")
@@ -409,6 +441,11 @@ export async function retryPayment(membership_id: string): Promise<ActionResult>
   if (!membership.stripe_subscription_id) {
     return { ok: false, error: "This membership isn't linked to Stripe." };
   }
+
+  const conn = await requireConnectedGym(gymId);
+  if (!conn.ok) return { ok: false, error: conn.error };
+  const { gym, stripe } = conn;
+  const opts = { stripeAccount: gym.stripe_account_id };
 
   try {
     const invoices = await stripe.invoices.list(
@@ -433,6 +470,139 @@ export async function retryPayment(membership_id: string): Promise<ActionResult>
  * Opens a Stripe customer portal session (hosted by Stripe, on the gym's
  * connected account) so the student can update their card / view invoices.
  */
+export async function setManualPaymentStatus(
+  membership_id: string,
+  paid: boolean,
+): Promise<ActionResult> {
+  const perm = await requirePermission("edit_billing");
+  if (!perm.ok) return { ok: false, error: perm.error };
+
+  const gymId = await getCurrentGymId();
+  if (!gymId) return { ok: false, error: "No active gym." };
+  const supabase = createAdminClient() as any;
+
+  const { data: membership } = await supabase
+    .from("memberships")
+    .select("id, payment_method, plan_id, manual_period_start, manual_period_end, students!inner(gym_id)")
+    .eq("id", membership_id)
+    .maybeSingle();
+  if (!membership || (membership as any).students?.gym_id !== gymId) {
+    return { ok: false, error: "Membership not found." };
+  }
+  if (!["cash", "zelle"].includes(membership.payment_method)) {
+    return { ok: false, error: "Only manual memberships can be marked paid or unpaid." };
+  }
+
+  let nextStart = membership.manual_period_start;
+  let nextEnd = membership.manual_period_end;
+  if (!paid) {
+    const { data: plan } = await supabase
+      .from("membership_plans")
+      .select("interval")
+      .eq("id", membership.plan_id)
+      .maybeSingle();
+    const start = membership.manual_period_end
+      ? new Date(`${membership.manual_period_end}T00:00:00`)
+      : new Date();
+    const end = new Date(start);
+    if (plan?.interval === "week") end.setDate(end.getDate() + 7);
+    else if (plan?.interval === "quarter") end.setMonth(end.getMonth() + 3);
+    else if (plan?.interval === "year") end.setFullYear(end.getFullYear() + 1);
+    else end.setMonth(end.getMonth() + 1);
+    nextStart = start.toISOString().slice(0, 10);
+    nextEnd = end.toISOString().slice(0, 10);
+  }
+
+  const { error } = await supabase
+    .from("memberships")
+    .update({
+      manual_payment_status: paid ? "paid" : "unpaid",
+      manual_period_start: nextStart,
+      manual_period_end: nextEnd,
+      current_period_end: nextEnd ? `${nextEnd}T00:00:00.000Z` : null,
+      manual_paid_period_start: paid ? membership.manual_period_start : null,
+      manual_paid_at: paid ? new Date().toISOString() : null,
+      manual_reminder_period_start: null,
+    })
+    .eq("id", membership.id);
+  if (error) return { ok: false, error: error.message };
+
+  revalidatePath("/billing");
+  revalidatePath("/students");
+  return { ok: true };
+}
+
+export async function sendManualPaymentReminder(
+  membership_id: string,
+): Promise<ActionResult> {
+  const perm = await requirePermission("edit_billing");
+  if (!perm.ok) return { ok: false, error: perm.error };
+
+  const gymId = await getCurrentGymId();
+  if (!gymId) return { ok: false, error: "No active gym." };
+  const supabase = createAdminClient() as any;
+
+  const { data: membership } = await supabase
+    .from("memberships")
+    .select(
+      "id, payment_method, manual_payment_status, manual_period_start, manual_period_end, manual_reminder_period_start, custom_price_cents, students!inner(full_name,email,gym_id), membership_plans!inner(name,price_cents)",
+    )
+    .eq("id", membership_id)
+    .maybeSingle();
+  if (!membership || (membership as any).students?.gym_id !== gymId) {
+    return { ok: false, error: "Membership not found." };
+  }
+  if (!["cash", "zelle"].includes(membership.payment_method)) {
+    return { ok: false, error: "Only manual memberships can receive payment reminders." };
+  }
+  if (membership.manual_payment_status === "paid") {
+    return { ok: false, error: "This membership is already marked paid." };
+  }
+  if (membership.manual_reminder_period_start === membership.manual_period_start) {
+    return { ok: false, error: "A reminder has already been sent for this period." };
+  }
+
+  const student = (membership as any).students;
+  const plan = (membership as any).membership_plans;
+  if (!student?.email) return { ok: false, error: "Student has no email address." };
+
+  const { data: gym } = await supabase
+    .from("gyms")
+    .select("name, zelle_handle, zelle_note")
+    .eq("id", gymId)
+    .maybeSingle();
+  if (membership.payment_method === "zelle" && !gym?.zelle_handle?.trim()) {
+    return { ok: false, error: "Add a Zelle handle in Settings before sending reminders." };
+  }
+
+  const amount = formatMoney(membership.custom_price_cents ?? plan?.price_cents ?? 0);
+  const method = membership.payment_method === "zelle" ? "Zelle" : "Cash";
+  const result = await sendEmail({
+    to: student.email,
+    fromName: gym?.name ?? "MatFlow",
+    subject: `${method} payment due — ${gym?.name ?? "your gym"}`,
+    body: [
+      `Hi ${student.full_name},`,
+      ``,
+      `Your ${plan?.name ?? "membership"} payment for this period is due.`,
+      `Amount: ${amount}`,
+      membership.payment_method === "zelle"
+        ? `Zelle: ${gym?.zelle_handle}${gym?.zelle_note ? ` (${gym.zelle_note})` : ""}`
+        : `Please pay ${gym?.name ?? "the gym"} in cash.`,
+      `Gym: ${gym?.name ?? "MatFlow"}`,
+    ].join("\n"),
+  });
+  if (!result.ok) return { ok: false, error: result.error };
+
+  await supabase
+    .from("memberships")
+    .update({ manual_reminder_period_start: membership.manual_period_start })
+    .eq("id", membership.id);
+
+  revalidatePath("/billing");
+  return { ok: true };
+}
+
 export async function createPortalSession(
   student_id: string,
   return_url: string,

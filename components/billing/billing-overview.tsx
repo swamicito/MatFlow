@@ -30,6 +30,8 @@ import {
 import {
   cancelSubscription,
   retryPayment,
+  sendManualPaymentReminder,
+  setManualPaymentStatus,
 } from "@/app/(dashboard)/billing/actions";
 import { cn } from "@/lib/utils";
 import type { Database, MembershipInterval, MembershipStatus } from "@/lib/supabase/types";
@@ -267,11 +269,31 @@ function SubscriptionRow({
     startTransition(async () => {
       const result = await cancelSubscription(row.id, false);
       if (!result.ok) { toast.error(result.error); return; }
-      toast.success("Subscription will cancel at period end");
+      toast.success("Membership canceled");
       router.refresh();
     });
   }
 
+  function onTogglePaid() {
+    const nextPaid = row.manual_payment_status !== "paid";
+    startTransition(async () => {
+      const result = await setManualPaymentStatus(row.id, nextPaid);
+      if (!result.ok) { toast.error(result.error); return; }
+      toast.success(nextPaid ? "Marked paid" : "Marked unpaid");
+      router.refresh();
+    });
+  }
+
+  function onSendReminder() {
+    startTransition(async () => {
+      const result = await sendManualPaymentReminder(row.id);
+      if (!result.ok) { toast.error(result.error); return; }
+      toast.success("Reminder sent");
+      router.refresh();
+    });
+  }
+
+  const isManual = row.payment_method === "cash" || row.payment_method === "zelle";
   const isCustom =
     row.custom_price_cents !== null &&
     row.custom_price_cents !== row.plan_price_cents;
@@ -295,6 +317,18 @@ function SubscriptionRow({
       </TableCell>
       <TableCell>
         <StatusBadge status={row.status} effectivePriceCents={row.effective_price_cents} />
+        {isManual && (
+          <span
+            className={cn(
+              "ml-2 inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wider",
+              row.manual_payment_status === "paid"
+                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                : "border-red-500/40 bg-red-500/10 text-red-300",
+            )}
+          >
+            {row.manual_payment_status === "paid" ? "Paid" : "Unpaid"}
+          </span>
+        )}
         {row.cancel_at_period_end && (
           <span className="ml-2 text-xs text-amber-300">cancels at period end</span>
         )}
@@ -310,7 +344,27 @@ function SubscriptionRow({
       </TableCell>
       <TableCell className="text-right">
         <div className="inline-flex items-center gap-2">
-          {showRetry && (
+          {isManual && row.status !== "canceled" && (
+            <>
+              <button
+                onClick={onTogglePaid}
+                disabled={pending}
+                className="text-xs px-2 py-1 rounded-md border border-[#222] text-[#aaa] hover:bg-[#111] hover:text-white transition-colors disabled:opacity-40"
+              >
+                {row.manual_payment_status === "paid" ? "Mark unpaid" : "Mark paid"}
+              </button>
+              {row.manual_payment_status !== "paid" && (
+                <button
+                  onClick={onSendReminder}
+                  disabled={pending || row.manual_reminder_period_start === row.manual_period_start}
+                  className="text-xs px-2 py-1 rounded-md border border-[#222] text-[#aaa] hover:bg-[#111] hover:text-white transition-colors disabled:opacity-40"
+                >
+                  Remind
+                </button>
+              )}
+            </>
+          )}
+          {showRetry && !isManual && (
             <button
               onClick={onRetry}
               disabled={pending}

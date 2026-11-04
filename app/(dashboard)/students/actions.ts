@@ -7,9 +7,7 @@ import { getCurrentGymId } from "@/lib/auth/current-gym";
 import {
   ADULT_BELTS,
   STUDENT_STATUSES,
-  WAIVER_TYPES,
   waiverTypeLabel,
-  type WaiverType,
 } from "@/lib/students";
 import type { BeltRank, Database, StudentStatus } from "@/lib/supabase/types";
 import type { UtmParams } from "@/lib/utm";
@@ -499,29 +497,25 @@ export async function removeStudentFromFamily(
 
 export type SaveWaiverInput = {
   student_id: string;
-  waiver_type: string;          // WaiverType enum OR a custom template name
-  signature_data: string;       // full data URL: "data:image/png;base64,..."
-  signed_by_name?: string | null;
-  template_id?: string | null;  // when present: direct template lookup (skips ilike match)
+  template_id: string;
+  agreed: boolean;
+  signed_by_name: string;
+  signature_data?: string | null; // optional drawn signature data URL
 };
 
 export async function saveWaiver(
   input: SaveWaiverInput,
 ): Promise<ActionResult<{ waiver_id: string }>> {
   if (!input.student_id) return { ok: false, error: "Student id required." };
-  if (!input.signature_data?.startsWith("data:image/")) {
-    return { ok: false, error: "Signature is empty or invalid." };
+  if (!input.template_id) return { ok: false, error: "Add a waiver in Settings before signing." };
+  if (!input.agreed) return { ok: false, error: "The waiver must be accepted before signing." };
+  if (!input.signed_by_name?.trim()) {
+    return { ok: false, error: "Type the legal name of the person signing." };
   }
-  if (!input.waiver_type?.trim()) {
-    return { ok: false, error: "Waiver type is required." };
+  if (input.signature_data && !input.signature_data.startsWith("data:image/")) {
+    return { ok: false, error: "Signature is invalid." };
   }
-  // Validate against the known enum only when no explicit template_id is provided.
-  // With a template_id the caller may pass the template's custom name as waiver_type.
-  if (!input.template_id && !(WAIVER_TYPES as readonly string[]).includes(input.waiver_type)) {
-    return { ok: false, error: "Invalid waiver type." };
-  }
-  // Reasonable cap (~1 MB after base64) to avoid runaway payloads.
-  if (input.signature_data.length > 1_500_000) {
+  if (input.signature_data && input.signature_data.length > 1_500_000) {
     return { ok: false, error: "Signature image too large." };
   }
 
@@ -545,13 +539,27 @@ export async function saveWaiver(
   }
   // ──────────────────────────────────────────────────────────────────────────
 
+  const { data: template } = await supabase
+    .from("waiver_templates")
+    .select("id, name, body, enabled")
+    .eq("id", input.template_id)
+    .eq("gym_id", gymId)
+    .maybeSingle();
+
+  if (!template?.enabled || !template.body?.trim()) {
+    return { ok: false, error: "Add a waiver in Settings before signing." };
+  }
+
   const { data, error } = await supabase
     .from("waivers")
     .insert({
       student_id: input.student_id,
-      waiver_type: input.waiver_type,
-      signature_data: input.signature_data,
-      signed_by_name: input.signed_by_name?.trim() || null,
+      waiver_type: template.name,
+      waiver_template_id: template.id,
+      waiver_title_snapshot: template.name,
+      waiver_body_snapshot: template.body,
+      signature_data: input.signature_data ?? null,
+      signed_by_name: input.signed_by_name.trim(),
     })
     .select("id, signed_at")
     .single();
@@ -564,10 +572,11 @@ export async function saveWaiver(
     const pdfUrl = await generateAndStoreSignedPdf(supabase, {
       waiverId: data.id as string,
       studentId: input.student_id,
-      signatureData: input.signature_data,
-      signedByName: input.signed_by_name?.trim() || null,
+      signatureData: input.signature_data ?? null,
+      signedByName: input.signed_by_name.trim(),
       signedAt: data.signed_at as string,
-      waiverType: input.waiver_type,
+      waiverType: template.name as string,
+      waiverBody: template.body as string,
       templateId: input.template_id ?? null,
     });
     if (pdfUrl) {
@@ -589,10 +598,11 @@ async function generateAndStoreSignedPdf(
   opts: {
     waiverId: string;
     studentId: string;
-    signatureData: string;
+    signatureData: string | null;
     signedByName: string | null;
     signedAt: string;
     waiverType: string;
+    waiverBody?: string | null;
     templateId?: string | null;
   },
 ): Promise<string | null> {
@@ -653,6 +663,7 @@ async function generateAndStoreSignedPdf(
     signerName: opts.signedByName ?? (student.full_name as string),
     signedAt: opts.signedAt,
     waiverType: typeLabel,
+    waiverBody: opts.waiverBody ?? null,
     gymName: (gymRes?.data?.name as string | null) ?? null,
     pdfTemplateBytes,
   });

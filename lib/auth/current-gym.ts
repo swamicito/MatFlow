@@ -176,3 +176,23 @@ export async function listUserGyms(): Promise<GymContext[]> {
     return [];
   }
 }
+
+/**
+ * Platform admins can switch between every gym. Ordinary staff only see the
+ * gyms explicitly assigned to them through user_gyms.
+ */
+export async function listVisibleGyms(): Promise<GymContext[]> {
+  if (!(await isPlatformAdmin())) return listUserGyms();
+
+  const admin = createAdminClient() as any;
+  const { data } = await admin
+    .from("gyms")
+    .select("id, name, slug")
+    .order("created_at", { ascending: false });
+
+  return (data ?? []).map((g: any) => ({
+    id: g.id as string,
+    name: g.name as string,
+    slug: g.slug as string,
+  }));
+}

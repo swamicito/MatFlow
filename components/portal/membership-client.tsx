@@ -178,26 +178,37 @@ function ActiveMembershipCard({
         </div>
       )}
 
-      {/* Manage button */}
-      <button
-        onClick={handleManage}
-        disabled={pending}
-        className="w-full h-10 flex items-center justify-center gap-2 rounded-lg bg-white text-black text-sm font-semibold hover:bg-white/90 transition-colors disabled:opacity-60"
-      >
-        {pending ? (
-          <Loader2 className="h-4 w-4 animate-spin" />
-        ) : (
-          <>
-            <CreditCard className="h-4 w-4" />
-            Manage billing
-          </>
-        )}
-      </button>
-
-      <div className="flex items-start gap-1.5 text-[11px] text-[#444]">
-        <AlertCircle className="h-3 w-3 mt-0.5 shrink-0" />
-        <span>You&apos;ll be redirected to a secure Stripe page to update your payment method, view invoices, or cancel your subscription.</span>
-      </div>
+      {membership.payment_method === "cash" || membership.payment_method === "zelle" ? (
+        <div className="rounded-lg border border-[#1a1a1a] bg-black px-4 py-3 text-sm text-[#aaa]">
+          {membership.manual_payment_status === "paid"
+            ? "Paid for this period"
+            : "Payment due for this period"}
+          <span className="block text-[11px] text-[#555] mt-1">
+            {membership.payment_method === "zelle" ? "Pay by Zelle." : "Pay in cash."} Contact the front desk with questions.
+          </span>
+        </div>
+      ) : (
+        <>
+          <button
+            onClick={handleManage}
+            disabled={pending}
+            className="w-full h-10 flex items-center justify-center gap-2 rounded-lg bg-white text-black text-sm font-semibold hover:bg-white/90 transition-colors disabled:opacity-60"
+          >
+            {pending ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <>
+                <CreditCard className="h-4 w-4" />
+                Manage billing
+              </>
+            )}
+          </button>
+          <div className="flex items-start gap-1.5 text-[11px] text-[#444]">
+            <AlertCircle className="h-3 w-3 mt-0.5 shrink-0" />
+            <span>You&apos;ll be redirected to a secure Stripe page to update your payment method, view invoices, or cancel your subscription.</span>
+          </div>
+        </>
+      )}
     </div>
   );
 }

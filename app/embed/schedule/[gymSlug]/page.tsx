@@ -49,8 +49,8 @@ type ClassRow = {
   day_of_week: number;
   start_time: string;   // "HH:MM:SS"
   end_time: string;
-  capacity: number;
-  spots_left: number;
+  capacity: number | null;
+  spots_left: number | null;
 };
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -147,7 +147,10 @@ async function fetchEmbedData(gymSlug: string): Promise<{
   for (const c of classes) {
     const enriched: ClassRow = {
       ...c,
-      spots_left: Math.max(0, c.capacity - (countMap[c.id] ?? 0)),
+      spots_left:
+        c.capacity === null
+          ? null
+          : Math.max(0, c.capacity - (countMap[c.id] ?? 0)),
     };
     if (!byDay[c.day_of_week]) byDay[c.day_of_week] = [];
     byDay[c.day_of_week].push(enriched);
@@ -160,7 +163,14 @@ async function fetchEmbedData(gymSlug: string): Promise<{
 
 // ── Sub-components ────────────────────────────────────────────────────────────
 
-function SpotsBadge({ spots }: { spots: number }) {
+function SpotsBadge({ spots }: { spots: number | null }) {
+  if (spots === null) {
+    return (
+      <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+        Open
+      </span>
+    );
+  }
   if (spots <= 0) {
     return (
       <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium bg-red-500/10 text-red-400 border border-red-500/20">

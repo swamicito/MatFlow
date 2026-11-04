@@ -76,6 +76,8 @@ export type PortalInstructional = {
 export type PortalMembership = {
   id: string;
   plan_name: string;
+  payment_method: string;
+  manual_payment_status: string;
   status: string;
   start_date: string;
   current_period_end: string | null;
@@ -154,7 +156,7 @@ export async function getPortalDashboard(
     admin.from("student_credits").select("class_credits, gift_card_balance_cents").eq("student_id", studentId).maybeSingle(),
     admin.from("purchases").select("id, product_id, amount_cents, status, credits_granted, created_at, expires_at").eq("student_id", studentId).order("created_at", { ascending: false }),
     admin.from("instructional_purchases").select("instructional_id, status").eq("student_id", studentId).eq("status", "paid"),
-    admin.from("memberships").select("id, plan_id, status, start_date, current_period_end").eq("student_id", studentId).order("created_at", { ascending: false }),
+    admin.from("memberships").select("id, plan_id, payment_method, manual_payment_status, status, start_date, current_period_end").eq("student_id", studentId).order("created_at", { ascending: false }),
   ]);
 
   if (!studentRes.data) return null;
@@ -238,6 +240,8 @@ export async function getPortalDashboard(
   const memberships: PortalMembership[] = (membershipsRes.data ?? []).map((m: any) => ({
     id: m.id,
     plan_name: planMap.get(m.plan_id) ?? "Unknown plan",
+    payment_method: m.payment_method ?? "card",
+    manual_payment_status: m.manual_payment_status ?? "unpaid",
     status: m.status,
     start_date: m.start_date,
     current_period_end: m.current_period_end,
@@ -731,14 +735,18 @@ export type PortalWaiver = {
   signed_by_name: string | null;
   pdf_url: string | null;
   signature_data: string | null;
+  waiver_title_snapshot: string | null;
+  waiver_body_snapshot: string | null;
 };
 
 export type PortalWaiverTemplate = {
   id: string;
   name: string;
+  body: string | null;
   required: boolean;
+  enabled: boolean;
   pdf_template_url: string | null;
-  /** True when the student already has a waiver whose type matches this template. */
+  /** True when the student already has a waiver for this template. */
   signed: boolean;
 };
 
@@ -759,7 +767,7 @@ export async function getPortalWaivers(studentId: string): Promise<{
 
   const { data: waiverRows } = await admin
     .from("waivers")
-    .select("id, waiver_type, signed_at, signed_by_name, pdf_url, signature_data")
+    .select("id, waiver_type, waiver_template_id, waiver_title_snapshot, waiver_body_snapshot, signed_at, signed_by_name, pdf_url, signature_data")
     .eq("student_id", studentId)
     .order("signed_at", { ascending: false });
 
@@ -770,8 +778,13 @@ export async function getPortalWaivers(studentId: string): Promise<{
     signed_by_name: w.signed_by_name ?? null,
     pdf_url: w.pdf_url ?? null,
     signature_data: w.signature_data ?? null,
+    waiver_title_snapshot: w.waiver_title_snapshot ?? null,
+    waiver_body_snapshot: w.waiver_body_snapshot ?? null,
   }));
 
+  const signedTemplateIds = new Set(
+    (waiverRows ?? []).map((w: any) => w.waiver_template_id).filter(Boolean),
+  );
   const signedLabels = new Set(
     signedWaivers.map((w) => waiverTypeLabel(w.waiver_type).toLowerCase()),
   );
@@ -781,19 +794,26 @@ export async function getPortalWaivers(studentId: string): Promise<{
   if (gymId) {
     const { data: tmplRows } = await admin
       .from("waiver_templates")
-      .select("id, name, required, pdf_template_url")
+      .select("id, name, body, required, enabled, pdf_template_url")
       .eq("gym_id", gymId)
+      .eq("enabled", true)
       .order("required", { ascending: false })
       .order("created_at", { ascending: true });
 
     for (const t of tmplRows ?? []) {
+      if (!t.body?.trim()) continue;
       const nameLow = (t.name as string).toLowerCase();
       templates.push({
         id: t.id,
         name: t.name,
+        body: t.body,
         required: t.required,
+        enabled: t.enabled ?? true,
         pdf_template_url: t.pdf_template_url ?? null,
-        signed: signedLabels.has(nameLow) || signedKeys.has(nameLow),
+        signed:
+          signedTemplateIds.has(t.id) ||
+          signedLabels.has(nameLow) ||
+          signedKeys.has(nameLow),
       });
     }
   }
@@ -802,30 +822,53 @@ export async function getPortalWaivers(studentId: string): Promise<{
 }
 
 export async function savePortalWaiver(input: {
-  template_name: string;
-  signature_data: string;
-  signed_by_name?: string | null;
+  template_id: string;
+  agreed: boolean;
+  signed_by_name: string;
+  signature_data?: string | null;
 }): Promise<{ ok: true; waiver_id: string } | { ok: false; error: string }> {
   const identity = await getCurrentStudentIdentity();
   if (!identity) return { ok: false, error: "Not authenticated." };
-
-  if (!input.signature_data?.startsWith("data:image/")) {
-    return { ok: false, error: "Signature is empty or invalid." };
+  if (!input.agreed) return { ok: false, error: "Accept the waiver before signing." };
+  if (!input.signed_by_name?.trim()) return { ok: false, error: "Type your legal name." };
+  if (input.signature_data && !input.signature_data.startsWith("data:image/")) {
+    return { ok: false, error: "Signature is invalid." };
   }
-  if (input.signature_data.length > 1_500_000) {
+  if (input.signature_data && input.signature_data.length > 1_500_000) {
     return { ok: false, error: "Signature image too large." };
   }
 
   const admin = createAdminClient() as any;
   const studentId = identity.studentId;
 
+  const { data: student } = await admin
+    .from("students")
+    .select("gym_id, full_name")
+    .eq("id", studentId)
+    .maybeSingle();
+  if (!student?.gym_id) return { ok: false, error: "Student not found." };
+
+  const { data: template } = await admin
+    .from("waiver_templates")
+    .select("id, name, body, enabled")
+    .eq("id", input.template_id)
+    .eq("gym_id", student.gym_id)
+    .maybeSingle();
+
+  if (!template?.enabled || !template.body?.trim()) {
+    return { ok: false, error: "This waiver is no longer available." };
+  }
+
   const { data, error } = await admin
     .from("waivers")
     .insert({
       student_id: studentId,
-      waiver_type: input.template_name,
-      signature_data: input.signature_data,
-      signed_by_name: input.signed_by_name?.trim() || null,
+      waiver_type: template.name,
+      waiver_template_id: template.id,
+      waiver_title_snapshot: template.name,
+      waiver_body_snapshot: template.body,
+      signature_data: input.signature_data ?? null,
+      signed_by_name: input.signed_by_name.trim(),
     })
     .select("id, signed_at")
     .single();
@@ -835,67 +878,51 @@ export async function savePortalWaiver(input: {
   }
 
   try {
-    const { data: studentRow } = await admin
-      .from("students")
-      .select("gym_id, full_name")
-      .eq("id", studentId)
+    const gymRes = await admin
+      .from("gyms")
+      .select("name")
+      .eq("id", student.gym_id)
       .maybeSingle();
 
-    if (studentRow) {
-      const gymRes = await admin
-        .from("gyms")
-        .select("name")
-        .eq("id", studentRow.gym_id)
-        .maybeSingle();
-
-      const { data: templateRow } = await admin
-        .from("waiver_templates")
-        .select("id, pdf_template_url")
-        .eq("gym_id", studentRow.gym_id)
-        .ilike("name", input.template_name)
-        .not("pdf_template_url", "is", null)
-        .limit(1)
-        .maybeSingle();
-
-      let pdfTemplateBytes: Uint8Array | null = null;
-      if (templateRow?.id) {
-        const storagePath = `${studentRow.gym_id as string}/${templateRow.id as string}.pdf`;
-        const { data: fileBlob, error: dlErr } = await admin.storage
-          .from("waiver-templates")
-          .download(storagePath);
-        if (!dlErr && fileBlob) {
-          pdfTemplateBytes = new Uint8Array(await (fileBlob as Blob).arrayBuffer());
-        }
+    let pdfTemplateBytes: Uint8Array | null = null;
+    if (template.id) {
+      const storagePath = `${student.gym_id as string}/${template.id as string}.pdf`;
+      const { data: fileBlob, error: dlErr } = await admin.storage
+        .from("waiver-templates")
+        .download(storagePath);
+      if (!dlErr && fileBlob) {
+        pdfTemplateBytes = new Uint8Array(await (fileBlob as Blob).arrayBuffer());
       }
+    }
 
-      const { generateSignedWaiverPdf } = await import("@/lib/pdf/sign-waiver");
-      const pdfBytes = await generateSignedWaiverPdf({
-        signatureDataUrl: input.signature_data,
-        signerName: input.signed_by_name?.trim() || (studentRow.full_name as string),
-        signedAt: data.signed_at as string,
-        waiverType: waiverTypeLabel(input.template_name),
-        gymName: (gymRes?.data?.name as string | null) ?? null,
-        pdfTemplateBytes,
-      });
+    const { generateSignedWaiverPdf } = await import("@/lib/pdf/sign-waiver");
+    const pdfBytes = await generateSignedWaiverPdf({
+      signatureDataUrl: input.signature_data ?? null,
+      signerName: input.signed_by_name.trim() || (student.full_name as string),
+      signedAt: data.signed_at as string,
+      waiverType: template.name as string,
+      waiverBody: template.body as string,
+      gymName: (gymRes?.data?.name as string | null) ?? null,
+      pdfTemplateBytes,
+    });
 
-      await admin.storage
-        .createBucket("signed-waivers", { public: true })
-        .catch(() => {});
-      const pdfPath = `${studentRow.gym_id as string}/${studentId}/${data.id as string}.pdf`;
-      const { error: uploadErr } = await admin.storage
+    await admin.storage
+      .createBucket("signed-waivers", { public: true })
+      .catch(() => {});
+    const pdfPath = `${student.gym_id as string}/${studentId}/${data.id as string}.pdf`;
+    const { error: uploadErr } = await admin.storage
+      .from("signed-waivers")
+      .upload(pdfPath, pdfBytes, { contentType: "application/pdf", upsert: true });
+
+    if (!uploadErr) {
+      const { data: urlData } = admin.storage
         .from("signed-waivers")
-        .upload(pdfPath, pdfBytes, { contentType: "application/pdf", upsert: true });
-
-      if (!uploadErr) {
-        const { data: urlData } = admin.storage
-          .from("signed-waivers")
-          .getPublicUrl(pdfPath);
-        if (urlData?.publicUrl) {
-          await admin
-            .from("waivers")
-            .update({ pdf_url: urlData.publicUrl })
-            .eq("id", data.id);
-        }
+        .getPublicUrl(pdfPath);
+      if (urlData?.publicUrl) {
+        await admin
+          .from("waivers")
+          .update({ pdf_url: urlData.publicUrl })
+          .eq("id", data.id);
       }
     }
   } catch {

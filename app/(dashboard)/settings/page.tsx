@@ -21,6 +21,7 @@ import {
 import { Card, CardContent } from "@/components/ui/card";
 import { getCurrentRole } from "@/lib/auth/current-role";
 import { getCurrentGymId } from "@/lib/auth/current-gym";
+import { isPlatformAdmin } from "@/lib/auth/platform-admin";
 import { can, type Permission } from "@/lib/permissions";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ScheduleEmbedCard } from "@/components/settings/schedule-embed-card";
@@ -36,10 +37,10 @@ type Tile = {
 
 const TILES: Tile[] = [
   {
-    href: "/settings/connect",
+    href: "/settings/payments",
     title: "Payments",
     description:
-      "Connect your Stripe account to accept membership payments from students. Payouts go directly to your bank.",
+      "Manage Stripe card billing plus Cash and Zelle payment instructions.",
     icon: CreditCard,
     cta: "Connect Stripe",
     requires: "edit_billing",
@@ -146,19 +147,21 @@ const TILES: Tile[] = [
 ];
 
 export default async function SettingsPage() {
-  const role = await getCurrentRole();
+  const [role, platformAdmin] = await Promise.all([getCurrentRole(), isPlatformAdmin()]);
   const tiles = TILES.filter((t) => can(role, t.requires));
 
   let gymCount = 0;
   let activeGym: { name: string; slug: string } | null = null;
   let recommendedHref: string | null = null;
 
-  if (can(role, "edit_settings")) {
+  if (can(role, "edit_settings") || platformAdmin) {
     const admin = createAdminClient() as any;
     const activeGymId = await getCurrentGymId();
 
     const [countRes, gymRes, studentCountRes] = await Promise.all([
-      admin.from("gyms").select("id", { count: "exact", head: true }),
+      platformAdmin
+        ? admin.from("gyms").select("id", { count: "exact", head: true })
+        : Promise.resolve({ count: null }),
       activeGymId
         ? admin.from("gyms").select("name, slug, stripe_charges_enabled").eq("id", activeGymId).maybeSingle()
         : Promise.resolve({ data: null }),
@@ -195,8 +198,8 @@ export default async function SettingsPage() {
         </p>
       </header>
 
-      {/* ── Manage Gyms — featured ── */}
-      {can(role, "edit_settings") && (
+      {/* ── Manage Gyms — platform admin only ── */}
+      {platformAdmin && (
         <section className="rounded-xl border border-[#1f1f1f] bg-[#0a0a0a] p-6 space-y-4">
           <div className="flex items-start gap-4">
             <div className="h-10 w-10 grid place-items-center rounded-md border border-[#222] bg-black shrink-0">
@@ -248,20 +251,22 @@ export default async function SettingsPage() {
       )}
 
       {/* ── Platform Admin ── */}
-      <section className="rounded-xl border border-[#111] bg-[#050505] px-5 py-4 flex items-center gap-3">
-        <ShieldCheck className="h-4 w-4 text-[#333] shrink-0" />
-        <div className="flex-1 min-w-0">
-          <p className="text-xs font-medium text-[#555]">Platform Admin</p>
-          <p className="text-[11px] text-[#333] mt-0.5">Create new gyms, view all locations, and switch between them.</p>
-        </div>
-        <Link
-          href="/admin"
-          className="shrink-0 inline-flex items-center gap-1 text-[11px] text-[#444] hover:text-[#888] transition-colors"
-        >
-          Open
-          <ArrowRight className="h-3 w-3" />
-        </Link>
-      </section>
+      {platformAdmin && (
+        <section className="rounded-xl border border-[#111] bg-[#050505] px-5 py-4 flex items-center gap-3">
+          <ShieldCheck className="h-4 w-4 text-[#333] shrink-0" />
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-medium text-[#555]">Platform Admin</p>
+            <p className="text-[11px] text-[#333] mt-0.5">Create new gyms, view all locations, and switch between them.</p>
+          </div>
+          <Link
+            href="/admin"
+            className="shrink-0 inline-flex items-center gap-1 text-[11px] text-[#444] hover:text-[#888] transition-colors"
+          >
+            Open
+            <ArrowRight className="h-3 w-3" />
+          </Link>
+        </section>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4">
         {tiles.map((t) => {

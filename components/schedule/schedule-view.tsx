@@ -48,10 +48,11 @@ function fmtTime(t: string): string {
   return `${h12}:${m} ${suffix}`;
 }
 
-function spotsLabel(booked: number, capacity: number): string {
+function spotsLabel(booked: number, capacity: number | null): string {
+  if (capacity === null) return `${booked} booked`;
   const remaining = capacity - booked;
   if (remaining <= 0) return "Full";
-  return `${booked} / ${capacity}`;
+  return `${remaining} spot${remaining === 1 ? "" : "s"} left`;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -67,7 +68,7 @@ function ClassCard({
   onEdit: (cls: ClassRow) => void;
   onDelete: (cls: ClassRow) => void;
 }) {
-  const isFull = cls.booking_count >= cls.capacity;
+  const isFull = cls.capacity !== null && cls.booking_count >= cls.capacity;
   return (
     <div className="group relative rounded-xl border border-[#1f1f1f] bg-[#0a0a0a] p-3 hover:border-[#2a2a2a] transition-colors">
       {/* Actions */}
@@ -124,7 +125,7 @@ function ClassListItem({
   onEdit: (cls: ClassRow) => void;
   onDelete: (cls: ClassRow) => void;
 }) {
-  const isFull = cls.booking_count >= cls.capacity;
+  const isFull = cls.capacity !== null && cls.booking_count >= cls.capacity;
   return (
     <div className="flex items-center gap-3 px-4 py-3.5 border-b border-[#111] last:border-0 hover:bg-[#0a0a0a] transition-colors group">
       {/* Time */}
@@ -147,7 +148,7 @@ function ClassListItem({
             : "bg-[#111] text-[#999] border-[#1c1c1c]",
         )}>
           <Users className="h-2.5 w-2.5" />
-          {isFull ? "Full" : `${cls.booking_count} / ${cls.capacity}`}
+          {spotsLabel(cls.booking_count, cls.capacity)}
         </span>
       </div>
       {/* Actions */}
@@ -179,7 +180,7 @@ const DEFAULT_FORM: ClassFormData = {
   day_of_week: 1,
   start_time: "09:00",
   end_time: "10:00",
-  capacity: 20,
+  capacity: null,
   is_recurring: true,
 };
 
@@ -306,13 +307,17 @@ function ClassFormDialog({
 
           {/* Capacity */}
           <div className="space-y-1.5">
-            <label className="text-xs text-[#888] font-medium uppercase tracking-wider">Capacity</label>
+            <label className="text-xs text-[#888] font-medium uppercase tracking-wider">Capacity (optional)</label>
             <input
               type="number"
               min={1}
               max={999}
-              value={form.capacity}
-              onChange={(e) => set("capacity", Math.max(1, parseInt(e.target.value) || 1))}
+              value={form.capacity ?? ""}
+              placeholder="Unlimited"
+              onChange={(e) => {
+                const raw = e.target.value;
+                set("capacity", raw === "" ? null : Math.max(1, parseInt(raw) || 1));
+              }}
               className="w-full h-10 px-3.5 rounded-xl border border-[#1f1f1f] bg-[#111] text-sm text-white focus:outline-none focus:border-[#333] transition-colors"
             />
           </div>

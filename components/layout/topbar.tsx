@@ -36,6 +36,7 @@ export function Topbar({
   activeGymId,
   studentId,
   userEmail,
+  platformAdmin,
 }: {
   role: UserRole;
   gyms: GymOption[];
@@ -44,6 +45,8 @@ export function Topbar({
   studentId?: string | null;
   /** Authenticated user's email, shown in the account menu. */
   userEmail?: string | null;
+  /** Whether the request carries the separate platform-admin cookie. */
+  platformAdmin?: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -109,7 +112,7 @@ export function Topbar({
       </div>
 
       <div className="flex items-center gap-2 md:gap-3 shrink-0">
-        <GymSwitcher gyms={gyms} activeGymId={activeGymId} />
+        <GymSwitcher gyms={gyms} activeGymId={activeGymId} platformAdmin={platformAdmin ?? false} />
 
         {/* My Training — shown only for dual-role users (owners/coaches who also train) */}
         {studentId && (

@@ -16,6 +16,8 @@ export type WaiverTemplateRow = {
   gym_id: string;
   name: string;
   required: boolean;
+  enabled: boolean;
+  body: string | null;
   pdf_template_url: string | null;
   created_at: string;
   signed_count: number;
@@ -35,11 +37,14 @@ export type SignedWaiverRow = {
 
 export async function createWaiverTemplate(input: {
   name: string;
+  body: string;
   required: boolean;
+  enabled?: boolean;
 }): Promise<ActionResult<{ id: string }>> {
   const role = await getCurrentRole();
   if (!can(role, "edit_settings")) return { ok: false, error: "Permission denied." };
-  if (!input.name?.trim()) return { ok: false, error: "Template name is required." };
+  if (!input.name?.trim()) return { ok: false, error: "Waiver title is required." };
+  if (!input.body?.trim()) return { ok: false, error: "Waiver text is required." };
 
   const gymId = await getCurrentGymId();
   if (!gymId) return { ok: false, error: "No active gym. Complete onboarding first." };
@@ -50,7 +55,9 @@ export async function createWaiverTemplate(input: {
     .insert({
       gym_id: gymId,
       name: input.name.trim(),
+      body: input.body.trim(),
       required: input.required,
+      enabled: input.enabled ?? true,
     })
     .select("id")
     .single();
@@ -69,7 +76,9 @@ export async function updateWaiverTemplate(
   id: string,
   patch: {
     name?: string;
+    body?: string;
     required?: boolean;
+    enabled?: boolean;
     pdf_template_url?: string | null;
   },
 ): Promise<ActionResult> {
@@ -97,9 +106,18 @@ export async function updateWaiverTemplate(
   }
   // ──────────────────────────────────────────────────────────────────────────
 
+  if (patch.name !== undefined && !patch.name.trim()) {
+    return { ok: false, error: "Waiver title is required." };
+  }
+  if (patch.body !== undefined && !patch.body.trim()) {
+    return { ok: false, error: "Waiver text is required." };
+  }
+
   const update: Record<string, unknown> = {};
   if (patch.name !== undefined) update.name = patch.name.trim();
+  if (patch.body !== undefined) update.body = patch.body.trim();
   if (patch.required !== undefined) update.required = patch.required;
+  if (patch.enabled !== undefined) update.enabled = patch.enabled;
   if (patch.pdf_template_url !== undefined) update.pdf_template_url = patch.pdf_template_url;
 
   const { error } = await supabase

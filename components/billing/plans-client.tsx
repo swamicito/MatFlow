@@ -63,6 +63,7 @@ export function PlansClient({ plans }: { plans: Plan[] }) {
   const [name, setName] = useState("");
   const [priceDollars, setPriceDollars] = useState("");
   const [interval, setInterval] = useState<MembershipInterval>("month");
+  const [paymentMethod, setPaymentMethod] = useState<"card" | "cash" | "zelle">("card");
   const [description, setDescription] = useState("");
 
   function openCreate() {
@@ -70,6 +71,7 @@ export function PlansClient({ plans }: { plans: Plan[] }) {
     setName("");
     setPriceDollars("");
     setInterval("month");
+    setPaymentMethod("card");
     setDescription("");
     setError(null);
     setOpen(true);
@@ -80,6 +82,7 @@ export function PlansClient({ plans }: { plans: Plan[] }) {
     setName(plan.name);
     setPriceDollars((plan.price_cents / 100).toFixed(2));
     setInterval(plan.interval);
+    setPaymentMethod((plan.payment_method ?? "card") as "card" | "cash" | "zelle");
     setDescription(plan.description ?? "");
     setError(null);
     setOpen(true);
@@ -96,6 +99,7 @@ export function PlansClient({ plans }: { plans: Plan[] }) {
       name,
       price_cents: cents,
       interval,
+      payment_method: paymentMethod,
       description,
     };
     startTransition(async () => {
@@ -165,7 +169,7 @@ export function PlansClient({ plans }: { plans: Plan[] }) {
                     Interval
                   </TableHead>
                   <TableHead className="text-[#888] uppercase text-xs tracking-wider">
-                    Stripe
+                    Payment
                   </TableHead>
                   <TableHead className="text-[#888] uppercase text-xs tracking-wider">
                     Description
@@ -194,15 +198,9 @@ export function PlansClient({ plans }: { plans: Plan[] }) {
                       {INTERVAL_LABEL[plan.interval]}
                     </TableCell>
                     <TableCell>
-                      {plan.stripe_price_id ? (
-                        <span className="inline-flex items-center rounded-full border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 px-2.5 py-0.5 text-xs">
-                          Synced
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center rounded-full border border-[#333] bg-[#111] text-[#888] px-2.5 py-0.5 text-xs">
-                          Pending
-                        </span>
-                      )}
+                      <span className="inline-flex items-center rounded-full border border-[#333] bg-[#111] text-[#ccc] px-2.5 py-0.5 text-xs capitalize">
+                        {plan.payment_method === "card" ? "Card / Stripe" : plan.payment_method}
+                      </span>
                     </TableCell>
                     <TableCell className="text-[#aaa] max-w-[280px] truncate">
                       {plan.description ?? "—"}
@@ -295,6 +293,28 @@ export function PlansClient({ plans }: { plans: Plan[] }) {
                   </SelectContent>
                 </Select>
               </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Payment method</Label>
+              <Select
+                value={paymentMethod}
+                onValueChange={(v) => v && setPaymentMethod(v as "card" | "cash" | "zelle")}
+              >
+                <SelectTrigger className="bg-black border-[#222] text-white">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="bg-[#0a0a0a] border-[#1f1f1f] text-white">
+                  <SelectItem value="card" className="focus:bg-[#111] focus:text-white">Card (Stripe)</SelectItem>
+                  <SelectItem value="cash" className="focus:bg-[#111] focus:text-white">Cash</SelectItem>
+                  <SelectItem value="zelle" className="focus:bg-[#111] focus:text-white">Zelle</SelectItem>
+                </SelectContent>
+              </Select>
+              {paymentMethod !== "card" && (
+                <p className="text-xs text-[#777]">
+                  Manual plan — no Stripe subscription or Connect account required.
+                </p>
+              )}
             </div>
 
             <div className="space-y-2">

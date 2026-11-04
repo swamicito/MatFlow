@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { GYM_COOKIE } from "@/lib/auth/current-gym";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { isPlatformAdmin } from "@/lib/auth/platform-admin";
 
 // Strict UUID format — rejects any non-UUID value up front.
 const UUID_RE =
@@ -45,18 +46,20 @@ export async function POST(req: NextRequest) {
   // user-to-gym membership was verified.  A user who knew any gym's UUID could
   // switch into it and read all of its data.
   const admin = createAdminClient() as any;
-  const { data: membership } = await admin
-    .from("user_gyms")
-    .select("gym_id, role")
-    .eq("user_id", user.id)
-    .eq("gym_id", gymId)
-    .maybeSingle();
+  if (!(await isPlatformAdmin())) {
+    const { data: membership } = await admin
+      .from("user_gyms")
+      .select("gym_id, role")
+      .eq("user_id", user.id)
+      .eq("gym_id", gymId)
+      .maybeSingle();
 
-  if (!membership) {
-    return NextResponse.json(
-      { error: "You do not have access to this gym." },
-      { status: 403 },
-    );
+    if (!membership) {
+      return NextResponse.json(
+        { error: "You do not have access to this gym." },
+        { status: 403 },
+      );
+    }
   }
 
   // ── 3. Fetch gym details (also confirms the row still exists) ────────────

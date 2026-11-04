@@ -92,6 +92,7 @@ export function FrontdeskClient({
   // Sign-waiver step (entered automatically after New Client creation)
   const [pendingStudent, setPendingStudent] = useState<{ id: string; name: string } | null>(null);
   const [waiverTemplateId, setWaiverTemplateId] = useState("");
+  const [swAgreed, setSwAgreed] = useState(false);
   const [swSignedByName, setSwSignedByName] = useState("");
   const [swHasInk, setSwHasInk] = useState(false);
   const swPadRef = useRef<SignaturePadHandle>(null);
@@ -138,6 +139,17 @@ export function FrontdeskClient({
     });
   }, [students, query]);
 
+  const activeWaiverTemplates = useMemo(
+    () => waiverTemplates.filter((t) => t.enabled && t.body?.trim()),
+    [waiverTemplates],
+  );
+  const selectedWaiverTemplate =
+    activeWaiverTemplates.find((t) => t.id === waiverTemplateId) ??
+    activeWaiverTemplates.find((t) => t.required) ??
+    activeWaiverTemplates[0] ??
+    null;
+  const requiredWaiverConfigured = activeWaiverTemplates.some((t) => t.required);
+
   function switchMode(m: Mode) {
     setMode(m);
     setError(null);
@@ -180,13 +192,20 @@ export function FrontdeskClient({
       });
       if (!r.ok) { setError(r.error); return; }
       clearStoredUtm();
-      // Transition to inline waiver step instead of immediate success overlay.
-      const defaultTpl = waiverTemplates.find((t) => t.required) ?? waiverTemplates[0];
+      setNc({ name: "", email: "", phone: "", belt: "white" });
+      if (activeWaiverTemplates.length === 0) {
+        await checkInStudent(r.data.id, DEFAULT_CLASS);
+        setSuccess({ name: r.data.name, context: "new-client" });
+        router.refresh();
+        return;
+      }
+      const defaultTpl =
+        activeWaiverTemplates.find((t) => t.required) ?? activeWaiverTemplates[0];
       setPendingStudent({ id: r.data.id, name: r.data.name });
       setWaiverTemplateId(defaultTpl?.id ?? "");
+      setSwAgreed(false);
       setSwSignedByName(r.data.name);
       setSwHasInk(false);
-      setNc({ name: "", email: "", phone: "", belt: "white" });
       switchMode("sign-waiver");
       setTimeout(() => swPadRef.current?.clear(), 50);
     });
@@ -211,17 +230,21 @@ export function FrontdeskClient({
 
   function handleSaveWaiver() {
     if (!pendingStudent) return;
-    const dataUrl = swPadRef.current?.toDataURL();
-    if (!dataUrl) { setError("Please sign before saving."); return; }
+    if (!selectedWaiverTemplate) { setError("Add a waiver in Settings before signing."); return; }
+    if (!swAgreed) { setError("Check the acknowledgement box before signing."); return; }
+    if (!swSignedByName.trim() && !swHasInk) {
+      setError("Type the signer’s legal name or draw a signature.");
+      return;
+    }
+    const dataUrl = swHasInk ? swPadRef.current?.toDataURL() ?? null : null;
     setError(null);
-    const selectedTemplate = waiverTemplates.find((t) => t.id === waiverTemplateId);
     startTransition(async () => {
       const r = await saveWaiver({
         student_id: pendingStudent.id,
-        waiver_type: selectedTemplate?.name ?? "general",
+        template_id: selectedWaiverTemplate.id,
+        agreed: swAgreed,
         signature_data: dataUrl,
-        signed_by_name: swSignedByName || null,
-        template_id: waiverTemplateId || null,
+        signed_by_name: swSignedByName.trim() || pendingStudent.name,
       });
       if (!r.ok) { setError(r.error); return; }
       await checkInStudent(pendingStudent.id, DEFAULT_CLASS);
@@ -415,6 +438,11 @@ export function FrontdeskClient({
                 <p className="text-sm text-[#555]">
                   Create a new active student record.
                 </p>
+                {activeWaiverTemplates.length === 0 && (
+                  <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
+                    Add a waiver in Settings.
+                  </p>
+                )}
                 <div className="grid grid-cols-2 gap-3">
                   <input
                     value={nc.name}
@@ -468,25 +496,42 @@ export function FrontdeskClient({
               <div className="max-w-lg space-y-5">
 
                 {/* Template selector */}
-                {waiverTemplates.length > 0 && (
+                {selectedWaiverTemplate && (
                   <div className="space-y-2">
-                    <p className="text-[11px] uppercase tracking-widest text-[#555]">Waiver type</p>
+                    <p className="text-[11px] uppercase tracking-widest text-[#555]">Waiver</p>
                     <select
-                      value={waiverTemplateId}
+                      value={selectedWaiverTemplate.id}
                       onChange={(e) => setWaiverTemplateId(e.target.value)}
                       className="w-full h-12 px-4 rounded-2xl bg-[#0a0a0a] border border-[#222] text-sm text-white outline-none focus:border-white/25 transition-colors appearance-none"
                     >
-                      {waiverTemplates.map((t) => (
+                      {activeWaiverTemplates.map((t) => (
                         <option key={t.id} value={t.id} className="bg-black">
-                          {t.name}{t.required ? " ★" : ""}
+                          {t.name}{t.required ? " (required)" : ""}
                         </option>
                       ))}
                     </select>
-                    {waiverTemplates.some((t) => t.required) && (
-                      <p className="text-[11px] text-[#555]">★ Required by gym policy</p>
-                    )}
                   </div>
                 )}
+
+                {selectedWaiverTemplate && (
+                  <div className="max-h-64 overflow-y-auto rounded-2xl border border-[#222] bg-[#0a0a0a] p-4">
+                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#ddd]">
+                      {selectedWaiverTemplate.body}
+                    </p>
+                  </div>
+                )}
+
+                <label className="flex items-start gap-3 rounded-2xl border border-[#222] bg-[#0a0a0a] p-4 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={swAgreed}
+                    onChange={(e) => setSwAgreed(e.target.checked)}
+                    className="mt-1 h-4 w-4 rounded border-[#333] bg-black"
+                  />
+                  <span className="text-sm text-[#ddd]">
+                    The signer has read and agrees to the complete waiver above.
+                  </span>
+                </label>
 
                 {/* Signed by */}
                 <div className="space-y-2">
@@ -502,7 +547,7 @@ export function FrontdeskClient({
                 {/* Signature pad */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <p className="text-[11px] uppercase tracking-widest text-[#555]">Signature</p>
+                    <p className="text-[11px] uppercase tracking-widest text-[#555]">Signature (optional if name is typed)</p>
                     <button
                       type="button"
                       onClick={() => { swPadRef.current?.clear(); setSwHasInk(false); }}
@@ -525,16 +570,18 @@ export function FrontdeskClient({
 
                 {/* Actions */}
                 <div className="flex gap-3">
-                  <button
-                    onClick={handleSkipWaiver}
-                    disabled={pending}
-                    className="flex-1 h-12 rounded-2xl border border-[#222] text-sm text-[#888] hover:text-white hover:border-[#333] transition-colors"
-                  >
-                    Skip for now
-                  </button>
+                  {selectedWaiverTemplate && !selectedWaiverTemplate.required && (
+                    <button
+                      onClick={handleSkipWaiver}
+                      disabled={pending}
+                      className="flex-1 h-12 rounded-2xl border border-[#222] text-sm text-[#888] hover:text-white hover:border-[#333] transition-colors"
+                    >
+                      Skip for now
+                    </button>
+                  )}
                   <button
                     onClick={handleSaveWaiver}
-                    disabled={pending || !swHasInk}
+                    disabled={pending || !selectedWaiverTemplate || !swAgreed || (!swSignedByName.trim() && !swHasInk)}
                     className="flex-1 h-12 rounded-2xl bg-white text-black text-sm font-bold hover:bg-white/90 active:scale-[0.98] transition-all disabled:opacity-40 flex items-center justify-center gap-2"
                   >
                     {pending
@@ -723,10 +770,24 @@ export function FrontdeskClient({
                 Cancel
               </button>
               <button
-                onClick={() => { const id = warnTarget.id; setWarnTarget(null); doCheckIn(id); }}
+                onClick={() => {
+                  if (requiredWaiverConfigured && selectedWaiverTemplate) {
+                    setPendingStudent({ id: warnTarget.id, name: warnTarget.full_name });
+                    setWaiverTemplateId(selectedWaiverTemplate.id);
+                    setSwSignedByName(warnTarget.full_name);
+                    setSwAgreed(false);
+                    setSwHasInk(false);
+                    setWarnTarget(null);
+                    switchMode("sign-waiver");
+                  } else {
+                    const id = warnTarget.id;
+                    setWarnTarget(null);
+                    doCheckIn(id);
+                  }
+                }}
                 className="flex-1 h-12 rounded-2xl bg-amber-500 text-black text-sm font-bold hover:bg-amber-400 active:scale-[0.98] transition-all"
               >
-                Check In Anyway
+                {requiredWaiverConfigured ? "Sign Waiver" : "Check In Anyway"}
               </button>
             </div>
           </div>

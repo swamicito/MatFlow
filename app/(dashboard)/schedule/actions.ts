@@ -17,7 +17,7 @@ export type ClassRow = {
   day_of_week: number; // 0=Sun … 6=Sat
   start_time: string;  // "HH:MM:SS"
   end_time: string;
-  capacity: number;
+  capacity: number | null;
   is_recurring: boolean;
   created_at: string;
   booking_count: number;
@@ -29,7 +29,7 @@ export type ClassFormData = {
   day_of_week: number;
   start_time: string;
   end_time: string;
-  capacity: number;
+  capacity: number | null;
   is_recurring: boolean;
 };
 
@@ -87,6 +87,9 @@ export async function createClass(
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   if (!data.title.trim()) return { ok: false, error: "Title is required." };
   if (data.start_time >= data.end_time) return { ok: false, error: "End time must be after start time." };
+  if (data.capacity !== null && (!Number.isFinite(data.capacity) || data.capacity < 1)) {
+    return { ok: false, error: "Capacity must be empty or a positive number." };
+  }
 
   // ── Resolve gym from session, not from caller ───────────────────────────────────
   // The previous signature accepted gymId as a parameter — any gym UUID could
@@ -106,7 +109,7 @@ export async function createClass(
       day_of_week: data.day_of_week,
       start_time: data.start_time,
       end_time: data.end_time,
-      capacity: data.capacity,
+      capacity: data.capacity === null ? null : Math.round(data.capacity),
       is_recurring: data.is_recurring,
     })
     .select("id")
@@ -127,6 +130,9 @@ export async function updateClass(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!data.title.trim()) return { ok: false, error: "Title is required." };
   if (data.start_time >= data.end_time) return { ok: false, error: "End time must be after start time." };
+  if (data.capacity !== null && (!Number.isFinite(data.capacity) || data.capacity < 1)) {
+    return { ok: false, error: "Capacity must be empty or a positive number." };
+  }
 
   // ── Session-resolved gym + ownership pre-check ────────────────────────────────
   const gymId = await getCurrentGymId();
@@ -154,7 +160,7 @@ export async function updateClass(
       day_of_week: data.day_of_week,
       start_time: data.start_time,
       end_time: data.end_time,
-      capacity: data.capacity,
+      capacity: data.capacity === null ? null : Math.round(data.capacity),
       is_recurring: data.is_recurring,
     })
     .eq("id", classId)
@@ -319,7 +325,9 @@ export async function bookClass(
     .eq("class_id", classId)
     .eq("status", "confirmed");
 
-  if ((count ?? 0) >= cls.capacity) return { ok: false, error: "This class is full." };
+  if (cls.capacity !== null && (count ?? 0) >= cls.capacity) {
+    return { ok: false, error: "This class is full." };
+  }
 
   // Upsert (handles re-booking after cancellation)
   const { error } = await admin

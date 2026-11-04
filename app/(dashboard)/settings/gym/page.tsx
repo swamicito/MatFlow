@@ -3,8 +3,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentGymId } from "@/lib/auth/current-gym";
-import { getCurrentRole } from "@/lib/auth/current-role";
-import { can } from "@/lib/permissions";
+import { isPlatformAdmin } from "@/lib/auth/platform-admin";
 import { GymManagementClient } from "@/components/gym/gym-management-client";
 import { redirect } from "next/navigation";
 
@@ -12,8 +11,7 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Manage Gyms · MatFlow" };
 
 export default async function GymManagementPage() {
-  const role = await getCurrentRole();
-  if (!can(role, "edit_settings")) redirect("/settings");
+  if (!(await isPlatformAdmin())) redirect("/settings");
 
   const supabase = createAdminClient() as any;
   const activeGymId = await getCurrentGymId();

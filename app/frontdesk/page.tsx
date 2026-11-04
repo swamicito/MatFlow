@@ -47,7 +47,9 @@ export type TodayCheckin = {
 export type WaiverTemplate = {
   id: string;
   name: string;
+  body: string | null;
   required: boolean;
+  enabled: boolean;
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -100,8 +102,9 @@ export default async function FrontdeskPage() {
         .order("start_time"),
       supabase
         .from("waiver_templates")
-        .select("id, name, required")
+        .select("id, name, body, required, enabled")
         .eq("gym_id", gymId)
+        .eq("enabled", true)
         .order("required", { ascending: false })
         .order("name"),
     ]);
@@ -111,7 +114,9 @@ export default async function FrontdeskPage() {
     waiverTemplates = (templatesRes.data ?? []).map((t: any) => ({
       id: t.id as string,
       name: t.name as string,
+      body: (t.body as string | null) ?? null,
       required: Boolean(t.required),
+      enabled: Boolean(t.enabled),
     }));
 
     const studentRows: any[] = studentsRes.data ?? [];
@@ -140,13 +145,25 @@ export default async function FrontdeskPage() {
           .order("checked_in_at", { ascending: false }),
         supabase
           .from("waivers")
-          .select("student_id")
+          .select("student_id, waiver_template_id, waiver_type")
           .in("student_id", studentIds),
       ]);
 
-      const studentsWithWaiver = new Set<string>(
-        (waiversRes.data ?? []).map((w: any) => w.student_id as string),
+      const requiredTemplates = waiverTemplates.filter(
+        (t) => t.required && Boolean(t.body?.trim()),
       );
+      const requiredIds = new Set(requiredTemplates.map((t) => t.id));
+      const requiredNames = new Set(
+        requiredTemplates.map((t) => t.name.trim().toLowerCase()),
+      );
+      const studentsWithWaiver = new Set<string>();
+      for (const w of waiversRes.data ?? []) {
+        const signedRequired =
+          requiredTemplates.length === 0 ||
+          (w.waiver_template_id && requiredIds.has(w.waiver_template_id)) ||
+          requiredNames.has(String(w.waiver_type ?? "").toLowerCase());
+        if (signedRequired) studentsWithWaiver.add(w.student_id as string);
+      }
 
       const latestByStudent: Record<string, string> = {};
       for (const a of attendanceRes.data ?? []) {

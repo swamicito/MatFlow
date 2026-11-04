@@ -84,6 +84,8 @@ export default async function WaiversPage() {
         gym_id: t.gym_id,
         name: t.name,
         required: t.required,
+        enabled: t.enabled ?? true,
+        body: t.body ?? null,
         pdf_template_url: t.pdf_template_url ?? null,
         created_at: t.created_at,
         signed_count: signedCount,

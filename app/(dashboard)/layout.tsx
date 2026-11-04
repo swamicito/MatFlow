@@ -10,7 +10,8 @@ import { Topbar } from "@/components/layout/topbar";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentRole } from "@/lib/auth/current-role";
-import { getCurrentGymId, listUserGyms, type GymContext } from "@/lib/auth/current-gym";
+import { getCurrentGymId, listVisibleGyms, type GymContext } from "@/lib/auth/current-gym";
+import { isPlatformAdmin } from "@/lib/auth/platform-admin";
 import { GymSelectButton } from "@/components/layout/gym-select-button";
 import { getPlatformGate } from "@/lib/platform/billing";
 import { GraceBanner, LockedScreen } from "@/components/layout/platform-gate";
@@ -116,11 +117,12 @@ export default async function DashboardLayout({
   // Resolve all context in one parallel fetch.
   // getCurrentGymId() is called exactly once — the result is shared with
   // isOnboardingComplete() and Topbar, eliminating the previous double-call.
-  const [role, gyms, gymId, studentId] = await Promise.all([
+  const [role, gyms, gymId, studentId, platformAdmin] = await Promise.all([
     getCurrentRole(),
-    listUserGyms(),
+    listVisibleGyms(),
     getCurrentGymId(),
     getSessionStudentId(),
+    isPlatformAdmin(),
   ]);
 
   // ── No active gym ──────────────────────────────────────────────────────────
@@ -161,7 +163,7 @@ export default async function DashboardLayout({
       <Sidebar role={role} />
       <div className="flex-1 flex flex-col min-w-0">
         {gate.state === "grace" && <GraceBanner daysLeft={gate.daysLeft} />}
-        <Topbar role={role} gyms={gyms} activeGymId={gymId} studentId={studentId} userEmail={user.email ?? null} />
+        <Topbar role={role} gyms={gyms} activeGymId={gymId} studentId={studentId} userEmail={user.email ?? null} platformAdmin={platformAdmin} />
         <main className="flex-1 p-6 md:p-8">{children}</main>
       </div>
     </div>

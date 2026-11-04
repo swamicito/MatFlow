@@ -4,9 +4,11 @@
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { createClient } from "@/lib/supabase/server";
+import { GYM_COOKIE } from "@/lib/auth/current-gym";
+import { isPlatformAdmin } from "@/lib/auth/platform-admin";
 import { getCurrentRole } from "@/lib/auth/current-role";
 import { can } from "@/lib/permissions";
-import { GYM_COOKIE } from "@/lib/auth/current-gym";
 
 export type ActionResult<T = undefined> =
   | ({ ok: true } & (T extends undefined ? object : { data: T }))
@@ -23,9 +25,8 @@ function slugify(name: string): string {
 export async function createGym(
   name: string,
 ): Promise<ActionResult<{ id: string; slug: string }>> {
-  const role = await getCurrentRole();
-  if (!can(role, "edit_settings")) {
-    return { ok: false, error: "Only owners can create a new gym." };
+  if (!(await isPlatformAdmin())) {
+    return { ok: false, error: "Only a platform admin can create a new gym." };
   }
 
   const trimmed = name.trim();
@@ -73,9 +74,8 @@ export async function createGym(
 export async function updateGymSettings(input: {
   free_class_nudge_after?: number;
 }): Promise<ActionResult> {
-  const role = await getCurrentRole();
-  if (!can(role, "edit_settings")) {
-    return { ok: false, error: "Only owners can update gym settings." };
+  if (!(await isPlatformAdmin())) {
+    return { ok: false, error: "Only a platform admin can update platform gym settings." };
   }
 
   const { getCurrentGymId } = await import("@/lib/auth/current-gym");
@@ -107,6 +107,27 @@ export async function updateGymSettings(input: {
   return { ok: true };
 }
 
+export async function updateGymPaymentSettings(formData: FormData): Promise<void> {
+  const role = await getCurrentRole();
+  if (!can(role, "edit_billing")) return;
+
+  const { getCurrentGymId } = await import("@/lib/auth/current-gym");
+  const gymId = await getCurrentGymId();
+  if (!gymId) return;
+
+  const zelleHandle = String(formData.get("zelle_handle") ?? "").trim() || null;
+  const zelleNote = String(formData.get("zelle_note") ?? "").trim() || null;
+
+  const supabase = createAdminClient() as any;
+  await supabase
+    .from("gyms")
+    .update({ zelle_handle: zelleHandle, zelle_note: zelleNote })
+    .eq("id", gymId);
+
+  revalidatePath("/settings/payments");
+  revalidatePath("/billing");
+}
+
 export async function switchGym(
   gymId: string,
 ): Promise<ActionResult> {
@@ -118,6 +139,27 @@ export async function switchGym(
     .maybeSingle();
 
   if (!data) return { ok: false, error: "Gym not found." };
+
+  // Platform admins may enter any gym. Everyone else must have an explicit
+  // user_gyms row for the requested gym — the client-supplied list is not trusted.
+  if (!(await isPlatformAdmin())) {
+    const server = await createClient();
+    const {
+      data: { user },
+    } = await server.auth.getUser();
+    if (!user) return { ok: false, error: "Not authenticated." };
+
+    const { data: membership } = await supabase
+      .from("user_gyms")
+      .select("gym_id")
+      .eq("user_id", user.id)
+      .eq("gym_id", gymId)
+      .maybeSingle();
+
+    if (!membership) {
+      return { ok: false, error: "You do not have access to that gym." };
+    }
+  }
 
   const store = await cookies();
   store.set(GYM_COOKIE, gymId, {

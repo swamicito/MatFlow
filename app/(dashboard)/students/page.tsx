@@ -18,7 +18,7 @@ export default async function StudentsPage() {
   const studentIds: string[] =
     ((await supabase.from("students").select("id").eq("gym_id", gymId)).data ?? []).map((s: any) => s.id);
 
-  const [studentsRes, progressRes, membershipsRes, plansRes, familiesRes, waiversRes] =
+  const [studentsRes, progressRes, membershipsRes, plansRes, familiesRes, waiversRes, waiverTemplatesRes] =
     await Promise.all([
       supabase.from("students").select("*").eq("gym_id", gymId).order("created_at", { ascending: false }),
       supabase.from("belt_progress").select("*").in("student_id", studentIds),
@@ -26,6 +26,7 @@ export default async function StudentsPage() {
       supabase.from("membership_plans").select("*").eq("gym_id", gymId).order("price_cents", { ascending: true }),
       supabase.from("family_accounts").select("*").eq("gym_id", gymId).order("parent_name", { ascending: true }),
       supabase.from("waivers").select("*").in("student_id", studentIds).order("signed_at", { ascending: false }),
+      supabase.from("waiver_templates").select("id, name, body, required, enabled").eq("gym_id", gymId).eq("enabled", true).order("required", { ascending: false }),
     ]);
 
   const error =
@@ -34,7 +35,8 @@ export default async function StudentsPage() {
     membershipsRes.error ??
     plansRes.error ??
     familiesRes.error ??
-    waiversRes.error;
+    waiversRes.error ??
+    waiverTemplatesRes.error;
 
   if (error) {
     return (
@@ -77,6 +79,7 @@ export default async function StudentsPage() {
       stripeConfigured={isStripeConfigured()}
       families={familiesRes.data ?? []}
       waiversByStudent={waiversByStudent}
+      waiverTemplates={waiverTemplatesRes.data ?? []}
     />
   );
 }

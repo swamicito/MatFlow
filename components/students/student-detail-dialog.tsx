@@ -45,11 +45,9 @@ import {
   STUDENT_STATUSES,
   STUDENT_STATUS_BADGE,
   STUDENT_STATUS_LABEL,
-  WAIVER_TYPES,
   computeProgressPercentage,
   formatDate,
   waiverTypeLabel,
-  type WaiverType,
 } from "@/lib/students";
 import { BeltBadge } from "@/components/students/belt-badge";
 import { StudentProgressSection } from "@/components/students/student-progress-section";
@@ -72,6 +70,8 @@ import {
 import {
   cancelSubscription,
   createPortalSession,
+  sendManualPaymentReminder,
+  setManualPaymentStatus,
   subscribeStudent,
 } from "@/app/(dashboard)/billing/actions";
 import {
@@ -96,6 +96,13 @@ type Family = Database["public"]["Tables"]["family_accounts"]["Row"];
 type Waiver = Database["public"]["Tables"]["waivers"]["Row"];
 
 export type FamilyMemberLite = { id: string; full_name: string };
+export type WaiverTemplateOption = {
+  id: string;
+  name: string;
+  body: string | null;
+  required: boolean;
+  enabled: boolean;
+};
 
 const inputCls =
   "bg-black border-[#222] focus-visible:ring-white/40 text-white placeholder:text-[#666]";
@@ -111,6 +118,7 @@ export function StudentDetailDialog({
   allFamilies = [],
   unassignedStudents = [],
   waivers = [],
+  waiverTemplates = [],
   open,
   onOpenChange,
 }: {
@@ -124,6 +132,7 @@ export function StudentDetailDialog({
   allFamilies?: Family[];
   unassignedStudents?: FamilyMemberLite[];
   waivers?: Waiver[];
+  waiverTemplates?: WaiverTemplateOption[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -356,7 +365,7 @@ export function StudentDetailDialog({
         <div className="h-px bg-[#1f1f1f]" />
 
         {/* Waivers */}
-        <WaiversSection student={student} waivers={waivers} />
+        <WaiversSection student={student} waivers={waivers} templates={waiverTemplates} />
 
         <div className="h-px bg-[#1f1f1f]" />
 
@@ -549,6 +558,27 @@ function BillingSection({
     currentPlan &&
     membership.custom_price_cents !== null &&
     membership.custom_price_cents !== currentPlan.price_cents;
+  const isManualMembership =
+    membership?.payment_method === "cash" || membership?.payment_method === "zelle";
+
+  function onToggleManualPaid() {
+    if (!membership) return;
+    const nextPaid = membership.manual_payment_status !== "paid";
+    startTransition(async () => {
+      const result = await setManualPaymentStatus(membership.id, nextPaid);
+      if (!result.ok) { setError(result.error); return; }
+      router.refresh();
+    });
+  }
+
+  function onSendManualReminder() {
+    if (!membership) return;
+    startTransition(async () => {
+      const result = await sendManualPaymentReminder(membership.id);
+      if (!result.ok) { setError(result.error); return; }
+      router.refresh();
+    });
+  }
 
   function onSubscribe() {
     setError(null);
@@ -635,14 +665,28 @@ function BillingSection({
                 )}
               </p>
             </div>
-            <span
-              className={cn(
-                "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium",
-                MEMBERSHIP_STATUS_BADGE[displayMembershipStatus(membership.status, effective)],
+            <div className="flex items-center gap-2">
+              {isManualMembership && (
+                <span
+                  className={cn(
+                    "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium",
+                    membership.manual_payment_status === "paid"
+                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                      : "border-red-500/40 bg-red-500/10 text-red-300",
+                  )}
+                >
+                  {membership.manual_payment_status === "paid" ? "Paid" : "Unpaid"}
+                </span>
               )}
-            >
-              {MEMBERSHIP_STATUS_LABEL[displayMembershipStatus(membership.status, effective)]}
-            </span>
+              <span
+                className={cn(
+                  "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium",
+                  MEMBERSHIP_STATUS_BADGE[displayMembershipStatus(membership.status, effective)],
+                )}
+              >
+                {MEMBERSHIP_STATUS_LABEL[displayMembershipStatus(membership.status, effective)]}
+              </span>
+            </div>
           </div>
 
           {membership.current_period_end && (() => {
@@ -679,14 +723,37 @@ function BillingSection({
           })()}
 
           <div className="flex gap-2 pt-1 flex-wrap">
-            <Button
-              onClick={onManageBilling}
-              disabled={pending || !stripeConfigured}
-              variant="outline"
-              className="border-[#333] bg-transparent hover:bg-[#111] text-white"
-            >
-              Manage Billing
-            </Button>
+            {isManualMembership ? (
+              <>
+                <Button
+                  onClick={onToggleManualPaid}
+                  disabled={pending}
+                  variant="outline"
+                  className="border-[#333] bg-transparent hover:bg-[#111] text-white"
+                >
+                  {membership.manual_payment_status === "paid" ? "Mark Unpaid" : "Mark Paid"}
+                </Button>
+                {membership.manual_payment_status !== "paid" && (
+                  <Button
+                    onClick={onSendManualReminder}
+                    disabled={pending || membership.manual_reminder_period_start === membership.manual_period_start}
+                    variant="outline"
+                    className="border-[#333] bg-transparent hover:bg-[#111] text-white"
+                  >
+                    Send Reminder
+                  </Button>
+                )}
+              </>
+            ) : (
+              <Button
+                onClick={onManageBilling}
+                disabled={pending || !stripeConfigured}
+                variant="outline"
+                className="border-[#333] bg-transparent hover:bg-[#111] text-white"
+              >
+                Manage Billing
+              </Button>
+            )}
             {membership.status !== "canceled" && (
               <Button
                 onClick={onCancel}
@@ -764,8 +831,9 @@ function BillingSection({
             </div>
           </div>
           <p className="text-xs text-[#666]">
-            Subscribing creates a Stripe Customer (if needed) and a Subscription.
-            The student will receive an invoice for their first payment.
+            {selectedPlan?.payment_method === "card" || !selectedPlan
+              ? "Card plans create a Stripe Customer (if needed) and a Subscription. The student will receive an invoice for their first payment."
+              : `${selectedPlan.payment_method === "zelle" ? "Zelle" : "Cash"} plans activate immediately without Stripe and can be marked paid or unpaid each period.`}
           </p>
           {error && (
             <p className="text-sm text-red-400 border border-red-500/30 bg-red-500/10 rounded-md px-3 py-2">
@@ -775,10 +843,10 @@ function BillingSection({
           <div className="flex justify-end">
             <Button
               onClick={onSubscribe}
-              disabled={pending || !planId || !stripeConfigured}
+              disabled={pending || !planId || (selectedPlan?.payment_method === "card" && !stripeConfigured)}
               className="bg-white text-black hover:bg-white/90"
             >
-              {pending ? "Subscribing..." : "Assign & Subscribe"}
+              {pending ? "Saving..." : selectedPlan?.payment_method === "card" ? "Assign & Subscribe" : "Assign Plan"}
             </Button>
           </div>
         </div>
@@ -1150,19 +1218,29 @@ function FamilySection({
 function WaiversSection({
   student,
   waivers,
+  templates,
 }: {
   student: Student;
   waivers: Waiver[];
+  templates: WaiverTemplateOption[];
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [signOpen, setSignOpen] = useState(false);
   const [viewing, setViewing] = useState<Waiver | null>(null);
-  const [waiverType, setWaiverType] = useState<WaiverType>("liability_release");
+  const [templateId, setTemplateId] = useState("");
+  const [agreed, setAgreed] = useState(false);
   const [signedByName, setSignedByName] = useState("");
   const [hasInk, setHasInk] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const padRef = useRef<SignaturePadHandle>(null);
+
+  const activeTemplates = useMemo(
+    () => templates.filter((t) => t.enabled && t.body?.trim()),
+    [templates],
+  );
+  const selectedTemplate =
+    activeTemplates.find((t) => t.id === templateId) ?? activeTemplates[0] ?? null;
 
   const sortedWaivers = useMemo(
     () =>
@@ -1175,7 +1253,8 @@ function WaiversSection({
   function openSign() {
     setError(null);
     setHasInk(false);
-    setWaiverType("liability_release");
+    setAgreed(false);
+    setTemplateId(activeTemplates.find((t) => t.required)?.id ?? activeTemplates[0]?.id ?? "");
     setSignedByName("");
     setSignOpen(true);
   }
@@ -1186,17 +1265,26 @@ function WaiversSection({
 
   function onSave() {
     setError(null);
-    const dataUrl = padRef.current?.toDataURL();
-    if (!dataUrl) {
-      setError("Please sign before saving.");
+    if (!selectedTemplate) {
+      setError("Add a waiver in Settings before signing.");
       return;
     }
+    if (!agreed) {
+      setError("Check the acknowledgement box before signing.");
+      return;
+    }
+    if (!signedByName.trim() && !hasInk) {
+      setError("Type the signer’s legal name or draw a signature.");
+      return;
+    }
+    const dataUrl = hasInk ? padRef.current?.toDataURL() ?? null : null;
     startTransition(async () => {
       const result = await saveWaiver({
         student_id: student.id,
-        waiver_type: waiverType,
+        template_id: selectedTemplate.id,
+        agreed,
         signature_data: dataUrl,
-        signed_by_name: signedByName,
+        signed_by_name: signedByName.trim() || student.full_name,
       });
       if (!result.ok) {
         setError(result.error);
@@ -1225,6 +1313,7 @@ function WaiversSection({
         <h3 className="text-xs uppercase tracking-wider text-[#888]">Waivers</h3>
         <Button
           onClick={openSign}
+          disabled={activeTemplates.length === 0}
           variant="outline"
           size="sm"
           className="border-[#333] bg-transparent hover:bg-[#111] text-white"
@@ -1233,6 +1322,12 @@ function WaiversSection({
           Sign New
         </Button>
       </div>
+
+      {activeTemplates.length === 0 && (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-sm text-amber-200">
+          Add a waiver in Settings.
+        </div>
+      )}
 
       {sortedWaivers.length === 0 ? (
         <div className="rounded-md border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-sm text-amber-200 flex items-center gap-2">
@@ -1303,31 +1398,50 @@ function WaiversSection({
           </DialogHeader>
 
           <div className="space-y-4">
+            <div className="space-y-2">
+              <Label>Waiver</Label>
+              <Select
+                value={selectedTemplate?.id ?? ""}
+                onValueChange={(v) => v && setTemplateId(v)}
+              >
+                <SelectTrigger className="bg-black border-[#222] text-white">
+                  <SelectValue placeholder="Select waiver" />
+                </SelectTrigger>
+                <SelectContent className="bg-[#0a0a0a] border-[#1f1f1f] text-white">
+                  {activeTemplates.map((t) => (
+                    <SelectItem
+                      key={t.id}
+                      value={t.id}
+                      className="focus:bg-[#111] focus:text-white"
+                    >
+                      {t.name}{t.required ? " (required)" : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="max-h-72 overflow-y-auto rounded-lg border border-[#222] bg-black p-4">
+              <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#ddd]">
+                {selectedTemplate?.body}
+              </p>
+            </div>
+
+            <label className="flex items-start gap-3 rounded-lg border border-[#222] bg-black p-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={agreed}
+                onChange={(e) => setAgreed(e.target.checked)}
+                className="mt-1 h-4 w-4 rounded border-[#333] bg-black"
+              />
+              <span className="text-sm leading-relaxed text-[#ddd]">
+                The signer has read and agrees to the complete waiver above.
+              </span>
+            </label>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-2">
-                <Label>Waiver type</Label>
-                <Select
-                  value={waiverType}
-                  onValueChange={(v) => v && setWaiverType(v as WaiverType)}
-                >
-                  <SelectTrigger className="bg-black border-[#222] text-white">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="bg-[#0a0a0a] border-[#1f1f1f] text-white">
-                    {WAIVER_TYPES.map((t) => (
-                      <SelectItem
-                        key={t}
-                        value={t}
-                        className="focus:bg-[#111] focus:text-white"
-                      >
-                        {waiverTypeLabel(t)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="signed-by">Signed by (full name)</Label>
+                <Label htmlFor="signed-by">Signed by (legal name)</Label>
                 <Input
                   id="signed-by"
                   value={signedByName}
@@ -1336,31 +1450,29 @@ function WaiversSection({
                   className={inputCls}
                 />
               </div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label>Optional drawn signature</Label>
+                  <button
+                    type="button"
+                    onClick={onClear}
+                    disabled={!hasInk}
+                    className="text-xs text-[#aaa] hover:text-white disabled:opacity-30"
+                  >
+                    Clear
+                  </button>
+                </div>
+                <SignaturePad
+                  ref={padRef}
+                  heightClassName="h-28"
+                  onInkChange={setHasInk}
+                />
+              </div>
             </div>
 
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label>Signature</Label>
-                <button
-                  type="button"
-                  onClick={onClear}
-                  disabled={!hasInk}
-                  className="text-xs text-[#aaa] hover:text-white disabled:opacity-30"
-                >
-                  Clear
-                </button>
-              </div>
-              <SignaturePad
-                ref={padRef}
-                heightClassName="h-56 md:h-72"
-                onInkChange={setHasInk}
-              />
-              <p className="text-xs text-[#666]">
-                By signing, the named individual acknowledges the gym&apos;s
-                liability waiver and assumes responsibility for risk of
-                participation.
-              </p>
-            </div>
+            <p className="text-xs text-[#666]">
+              A snapshot of this exact waiver text is stored with the signature.
+            </p>
 
             {error && (
               <p className="text-sm text-red-400 border border-red-500/30 bg-red-500/10 rounded-md px-3 py-2">
@@ -1378,11 +1490,11 @@ function WaiversSection({
               </Button>
               <Button
                 onClick={onSave}
-                disabled={pending || !hasInk}
+                disabled={pending || !selectedTemplate || !agreed || (!signedByName.trim() && !hasInk)}
                 className="bg-white text-black hover:bg-white/90"
               >
                 <Check className="h-4 w-4" />
-                {pending ? "Saving..." : "Save Signature"}
+                {pending ? "Saving..." : "Accept & Sign"}
               </Button>
             </div>
           </div>
@@ -1413,8 +1525,16 @@ function WaiversSection({
             />
           ) : (
             <p className="text-sm text-[#888]">
-              No signature image stored on this waiver.
+              Signed by {viewing?.signed_by_name ?? "typed legal name"}.
             </p>
+          )}
+          {viewing?.waiver_body_snapshot && (
+            <div className="max-h-56 overflow-y-auto rounded-lg border border-[#222] bg-black p-3">
+              <p className="text-[10px] uppercase tracking-widest text-[#555]">Text agreed to</p>
+              <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-[#bbb]">
+                {viewing.waiver_body_snapshot}
+              </p>
+            </div>
           )}
         </DialogContent>
       </Dialog>

@@ -394,7 +394,7 @@ export type Database = {
           day_of_week: number
           start_time: string
           end_time: string
-          capacity: number
+          capacity: number | null
           is_recurring: boolean
           created_at: string
         }
@@ -406,7 +406,7 @@ export type Database = {
           day_of_week: number
           start_time: string
           end_time: string
-          capacity?: number
+          capacity?: number | null
           is_recurring?: boolean
           created_at?: string
         }
@@ -418,7 +418,7 @@ export type Database = {
           day_of_week?: number
           start_time?: string
           end_time?: string
-          capacity?: number
+          capacity?: number | null
           is_recurring?: boolean
           created_at?: string
         }
@@ -573,6 +573,8 @@ export type Database = {
           stripe_payouts_enabled: boolean
           timezone: string
           webhook_last_test_at: string | null
+          zelle_handle: string | null
+          zelle_note: string | null
         }
         Insert: {
           address?: string | null
@@ -601,6 +603,8 @@ export type Database = {
           stripe_payouts_enabled?: boolean
           timezone?: string
           webhook_last_test_at?: string | null
+          zelle_handle?: string | null
+          zelle_note?: string | null
         }
         Update: {
           address?: string | null
@@ -629,6 +633,8 @@ export type Database = {
           stripe_payouts_enabled?: boolean
           timezone?: string
           webhook_last_test_at?: string | null
+          zelle_handle?: string | null
+          zelle_note?: string | null
         }
         Relationships: []
       }
@@ -813,6 +819,7 @@ export type Database = {
           price_cents: number
           stripe_price_id: string | null
           stripe_product_id: string | null
+          payment_method: string
         }
         Insert: {
           created_at?: string
@@ -821,6 +828,7 @@ export type Database = {
           id?: string
           interval?: Database["public"]["Enums"]["membership_interval"]
           name: string
+          payment_method?: string
           price_cents: number
           stripe_price_id?: string | null
           stripe_product_id?: string | null
@@ -835,6 +843,7 @@ export type Database = {
           price_cents?: number
           stripe_price_id?: string | null
           stripe_product_id?: string | null
+          payment_method?: string
         }
         Relationships: [
           {
@@ -853,6 +862,13 @@ export type Database = {
           current_period_end: string | null
           custom_price_cents: number | null
           id: string
+          manual_paid_at: string | null
+          manual_paid_period_start: string | null
+          manual_payment_status: string
+          manual_period_end: string | null
+          manual_period_start: string | null
+          manual_reminder_period_start: string | null
+          payment_method: string
           plan_id: string
           start_date: string
           status: Database["public"]["Enums"]["membership_status"]
@@ -866,6 +882,13 @@ export type Database = {
           current_period_end?: string | null
           custom_price_cents?: number | null
           id?: string
+          manual_paid_at?: string | null
+          manual_paid_period_start?: string | null
+          manual_payment_status?: string
+          manual_period_end?: string | null
+          manual_period_start?: string | null
+          manual_reminder_period_start?: string | null
+          payment_method?: string
           plan_id: string
           start_date?: string
           status?: Database["public"]["Enums"]["membership_status"]
@@ -879,6 +902,13 @@ export type Database = {
           current_period_end?: string | null
           custom_price_cents?: number | null
           id?: string
+          manual_paid_at?: string | null
+          manual_paid_period_start?: string | null
+          manual_payment_status?: string
+          manual_period_end?: string | null
+          manual_period_start?: string | null
+          manual_reminder_period_start?: string | null
+          payment_method?: string
           plan_id?: string
           start_date?: string
           status?: Database["public"]["Enums"]["membership_status"]
@@ -1341,6 +1371,47 @@ export type Database = {
           },
         ]
       }
+      waiver_templates: {
+        Row: {
+          body: string | null
+          created_at: string
+          enabled: boolean
+          gym_id: string
+          id: string
+          name: string
+          pdf_template_url: string | null
+          required: boolean
+        }
+        Insert: {
+          body?: string | null
+          created_at?: string
+          enabled?: boolean
+          gym_id: string
+          id?: string
+          name: string
+          pdf_template_url?: string | null
+          required?: boolean
+        }
+        Update: {
+          body?: string | null
+          created_at?: string
+          enabled?: boolean
+          gym_id?: string
+          id?: string
+          name?: string
+          pdf_template_url?: string | null
+          required?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "waiver_templates_gym_id_fkey"
+            columns: ["gym_id"]
+            isOneToOne: false
+            referencedRelation: "gyms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       waivers: {
         Row: {
           id: string
@@ -1350,6 +1421,9 @@ export type Database = {
           signed_at: string
           signed_by_name: string | null
           student_id: string
+          waiver_body_snapshot: string | null
+          waiver_template_id: string | null
+          waiver_title_snapshot: string | null
           waiver_type: string
         }
         Insert: {
@@ -1360,6 +1434,9 @@ export type Database = {
           signed_at?: string
           signed_by_name?: string | null
           student_id: string
+          waiver_body_snapshot?: string | null
+          waiver_template_id?: string | null
+          waiver_title_snapshot?: string | null
           waiver_type?: string
         }
         Update: {
@@ -1370,6 +1447,9 @@ export type Database = {
           signed_at?: string
           signed_by_name?: string | null
           student_id?: string
+          waiver_body_snapshot?: string | null
+          waiver_template_id?: string | null
+          waiver_title_snapshot?: string | null
           waiver_type?: string
         }
         Relationships: [

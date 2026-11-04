@@ -35,6 +35,7 @@ export function PortalWaivers({
 
   const [signingTemplate, setSigningTemplate] = useState<PortalWaiverTemplate | null>(null);
   const [signedByName, setSignedByName] = useState("");
+  const [agreed, setAgreed] = useState(false);
   const [hasInk, setHasInk] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [viewingWaiver, setViewingWaiver] = useState<PortalWaiver | null>(null);
@@ -44,12 +45,12 @@ export function PortalWaivers({
 
   const unsignedRequired = templates.filter((t) => t.required && !t.signed);
   const unsignedOptional = templates.filter((t) => !t.required && !t.signed);
-  const signedTemplates = templates.filter((t) => t.signed);
   const visibleSigned = showAllSigned ? signedWaivers : signedWaivers.slice(0, 5);
 
   function openSign(t: PortalWaiverTemplate) {
     setError(null);
     setHasInk(false);
+    setAgreed(false);
     setSignedByName("");
     setSigningTemplate(t);
     // Give DOM time to mount before clearing the pad
@@ -65,19 +66,26 @@ export function PortalWaivers({
     padRef.current?.clear();
   }
 
+  const canSubmit = agreed && (Boolean(signedByName.trim()) || hasInk);
+
   function onSubmit() {
     if (!signingTemplate) return;
     setError(null);
-    const dataUrl = padRef.current?.toDataURL();
-    if (!dataUrl) {
-      setError("Please sign before submitting.");
+    if (!agreed) {
+      setError("Please check the acknowledgement box before signing.");
       return;
     }
+    if (!signedByName.trim() && !hasInk) {
+      setError("Type your legal name or draw a signature.");
+      return;
+    }
+    const dataUrl = hasInk ? padRef.current?.toDataURL() ?? null : null;
     startTransition(async () => {
       const result = await savePortalWaiver({
-        template_name: signingTemplate.name,
+        template_id: signingTemplate.id,
+        agreed,
         signature_data: dataUrl,
-        signed_by_name: signedByName || null,
+        signed_by_name: signedByName.trim() || studentName,
       });
       if (!result.ok) {
         setError(result.error);
@@ -264,16 +272,34 @@ export function PortalWaivers({
           <div className="relative w-full sm:max-w-lg bg-[#0a0a0a] border border-[#1f1f1f] rounded-t-2xl sm:rounded-2xl p-5 space-y-4 max-h-[90dvh] overflow-y-auto">
             <div>
               <h2 className="text-base font-semibold text-white">
-                Sign: {signingTemplate.name}
+                {signingTemplate.name}
               </h2>
               <p className="text-xs text-[#888] mt-0.5">
-                Use your finger or stylus to sign in the box below.
+                Read the complete waiver before accepting.
               </p>
             </div>
 
+            <div className="max-h-72 overflow-y-auto rounded-xl border border-[#222] bg-black p-4">
+              <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#ddd]">
+                {signingTemplate.body}
+              </p>
+            </div>
+
+            <label className="flex items-start gap-3 rounded-xl border border-[#222] bg-black p-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={agreed}
+                onChange={(e) => setAgreed(e.target.checked)}
+                className="mt-1 h-4 w-4 rounded border-[#333] bg-black"
+              />
+              <span className="text-sm leading-relaxed text-[#ddd]">
+                I have read and agree to the complete waiver above.
+              </span>
+            </label>
+
             <div className="space-y-1.5">
               <label className="text-xs text-[#888]">
-                Full name (optional — defaults to your account name)
+                Type legal name or draw a signature
               </label>
               <input
                 type="text"
@@ -286,7 +312,7 @@ export function PortalWaivers({
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs text-[#888]">Signature</span>
+                <span className="text-xs text-[#888]">Optional drawn signature</span>
                 <button
                   type="button"
                   onClick={onClear}
@@ -298,13 +324,11 @@ export function PortalWaivers({
               </div>
               <SignaturePad
                 ref={padRef}
-                heightClassName="h-48"
+                heightClassName="h-40"
                 onInkChange={setHasInk}
               />
               <p className="text-[10px] text-[#9CA3AF] leading-relaxed">
-                By signing, I acknowledge the gym&apos;s waiver terms and
-                assume responsibility for the risks of participation. This
-                constitutes a legally binding electronic signature.
+                A snapshot of this exact waiver text is stored with your signature.
               </p>
             </div>
 
@@ -324,11 +348,11 @@ export function PortalWaivers({
               </button>
               <button
                 onClick={onSubmit}
-                disabled={pending || !hasInk}
+                disabled={pending || !canSubmit}
                 className="flex-1 rounded-xl bg-white text-black text-sm font-medium py-2.5 hover:bg-white/90 disabled:opacity-40 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5"
               >
                 <Check className="h-4 w-4" />
-                {pending ? "Saving…" : "Submit Signature"}
+                {pending ? "Saving…" : "Accept & Sign"}
               </button>
             </div>
           </div>
@@ -367,7 +391,15 @@ export function PortalWaivers({
                 className="w-full rounded-lg border border-[#222] bg-white"
               />
             ) : (
-              <p className="text-sm text-[#888]">No signature image stored.</p>
+              <p className="text-sm text-[#888]">Signed by {viewingWaiver.signed_by_name ?? "typed name"}.</p>
+            )}
+            {viewingWaiver.waiver_body_snapshot && (
+              <div className="max-h-52 overflow-y-auto rounded-lg border border-[#222] bg-black p-3">
+                <p className="text-[10px] uppercase tracking-widest text-[#555]">Text agreed to</p>
+                <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-[#bbb]">
+                  {viewingWaiver.waiver_body_snapshot}
+                </p>
+              </div>
             )}
           </div>
         </div>

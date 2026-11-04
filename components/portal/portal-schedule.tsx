@@ -49,8 +49,8 @@ function ClassListRow({
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const isFull = cls.booking_count >= cls.capacity && !cls.is_booked;
-  const spotsLeft = Math.max(0, cls.capacity - cls.booking_count);
+  const isFull = cls.capacity !== null && cls.booking_count >= cls.capacity && !cls.is_booked;
+  const spotsLeft = cls.capacity === null ? null : Math.max(0, cls.capacity - cls.booking_count);
 
   function handleBook() {
     startTransition(async () => {
@@ -111,7 +111,7 @@ function ClassListRow({
             ? "bg-transparent text-[#777] border-[#1f1f1f]"
             : cls.is_booked
               ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/25"
-              : spotsLeft <= 3
+              : spotsLeft !== null && spotsLeft <= 3
                 ? "bg-amber-500/10 text-amber-400 border-amber-500/20"
                 : "bg-[#111] text-[#999] border-[#1c1c1c]",
         )}>
@@ -120,7 +120,9 @@ function ClassListRow({
             ? "Signed up"
             : isFull
               ? "Class full"
-              : `${spotsLeft} spot${spotsLeft !== 1 ? "s" : ""}`}
+              : spotsLeft === null
+                ? "Open"
+                : `${spotsLeft} spot${spotsLeft !== 1 ? "s" : ""} left`}
         </span>
       </div>
 
@@ -168,8 +170,8 @@ function ClassGridCard({
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const isFull = cls.booking_count >= cls.capacity && !cls.is_booked;
-  const spotsLeft = Math.max(0, cls.capacity - cls.booking_count);
+  const isFull = cls.capacity !== null && cls.booking_count >= cls.capacity && !cls.is_booked;
+  const spotsLeft = cls.capacity === null ? null : Math.max(0, cls.capacity - cls.booking_count);
 
   function handleBook() {
     startTransition(async () => {
@@ -218,12 +220,12 @@ function ClassGridCard({
             ? "text-[#999] border-[#1a1a1a]"
             : cls.is_booked
               ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-              : spotsLeft <= 3
+              : spotsLeft !== null && spotsLeft <= 3
                 ? "bg-amber-500/10 text-amber-400 border-amber-500/20"
                 : "bg-[#111] text-[#999] border-[#1f1f1f]",
         )}>
           <Users className="h-2 w-2" />
-          {cls.is_booked ? "Booked" : isFull ? "Full" : `${spotsLeft}`}
+          {cls.is_booked ? "Booked" : isFull ? "Full" : spotsLeft === null ? "Open" : `${spotsLeft} left`}
         </span>
       </div>
       <div className="px-3 pb-3">

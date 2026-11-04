@@ -67,6 +67,7 @@ export function StudentsPageClient({
   stripeConfigured = false,
   families = [],
   waiversByStudent = {},
+  waiverTemplates = [],
 }: {
   students: Student[];
   progressByStudent: Record<string, BeltProgress>;
@@ -75,6 +76,7 @@ export function StudentsPageClient({
   stripeConfigured?: boolean;
   families?: Family[];
   waiversByStudent?: Record<string, Waiver[]>;
+  waiverTemplates?: { id: string; name: string; body: string | null; required: boolean; enabled: boolean }[];
 }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -355,6 +357,7 @@ export function StudentsPageClient({
         allFamilies={families}
         unassignedStudents={unassignedStudents}
         waivers={selectedId ? (waiversByStudent[selectedId] ?? []) : []}
+        waiverTemplates={waiverTemplates}
         open={selectedId !== null}
         onOpenChange={(o) => {
           if (!o) setSelectedId(null);

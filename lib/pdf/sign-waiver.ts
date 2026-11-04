@@ -1,18 +1,24 @@
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 
+function pdfSafe(text: string): string {
+  return text.replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, "?");
+}
+
 export async function generateSignedWaiverPdf(opts: {
-  signatureDataUrl: string;
+  signatureDataUrl: string | null;
   signerName: string;
   signedAt: string;
   waiverType: string;
+  waiverBody?: string | null;
   gymName: string | null;
   pdfTemplateBytes?: Uint8Array | null;
 }): Promise<Uint8Array> {
   // ── Attempt to overlay onto the original template PDF ───────────────────
-  if (opts.pdfTemplateBytes && opts.pdfTemplateBytes.length > 0) {
+  if (opts.signatureDataUrl && opts.pdfTemplateBytes && opts.pdfTemplateBytes.length > 0) {
     try {
       const overlaid = await overlaySignatureOnTemplate({
         ...opts,
+        signatureDataUrl: opts.signatureDataUrl,
         pdfTemplateBytes: opts.pdfTemplateBytes,
       });
       if (overlaid) return overlaid;
@@ -200,14 +206,15 @@ async function overlaySignatureOnTemplate(opts: {
 // Fallback: generate a clean standalone document (original behaviour).
 // ─────────────────────────────────────────────────────────────────────────────
 async function generateStandaloneDocument(opts: {
-  signatureDataUrl: string;
+  signatureDataUrl: string | null;
   signerName: string;
   signedAt: string;
   waiverType: string;
+  waiverBody?: string | null;
   gymName: string | null;
 }): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
-  const page = doc.addPage([612, 792]); // US Letter
+  let page = doc.addPage([612, 792]); // US Letter
   const { width, height } = page.getSize();
 
   const boldFont = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -245,7 +252,55 @@ async function generateStandaloneDocument(opts: {
     thickness: 1,
     color: rgb(0.8, 0.8, 0.8),
   });
-  y -= 28;
+  y -= 24;
+
+  // Waiver body — preserve the exact snapshot text shown at signing time.
+  const body = pdfSafe(opts.waiverBody?.trim() ?? "");
+  const maxWidth = width - margin * 2;
+  const bodyLines: string[] = [];
+  if (body) {
+    for (const paragraph of body.split(/\r?\n/)) {
+      const words = paragraph.split(/\s+/).filter(Boolean);
+      if (words.length === 0) {
+        bodyLines.push("");
+        continue;
+      }
+      let line = "";
+      for (const word of words) {
+        const candidate = line ? `${line} ${word}` : word;
+        if (regularFont.widthOfTextAtSize(candidate, 9.5) <= maxWidth) {
+          line = candidate;
+        } else {
+          if (line) bodyLines.push(line);
+          line = word;
+        }
+      }
+      if (line) bodyLines.push(line);
+    }
+  }
+
+  for (const line of bodyLines) {
+    if (y < 190) {
+      page = doc.addPage([612, 792]);
+      y = height - margin;
+    }
+    if (line) {
+      page.drawText(line, {
+        x: margin,
+        y,
+        size: 9.5,
+        font: regularFont,
+        color: rgb(0.15, 0.15, 0.15),
+      });
+    }
+    y -= 14;
+  }
+  y -= 16;
+
+  if (y < 210) {
+    page = doc.addPage([612, 792]);
+    y = height - margin;
+  }
 
   // Signed by
   page.drawText("Signed by", {
@@ -302,34 +357,53 @@ async function generateStandaloneDocument(opts: {
   });
   y -= 12;
 
-  // Embed signature image
-  const base64 = opts.signatureDataUrl.split(",")[1];
-  const sigBytes = Buffer.from(base64, "base64");
-  const sigImage = opts.signatureDataUrl.startsWith("data:image/png")
-    ? await doc.embedPng(sigBytes)
-    : await doc.embedJpg(sigBytes);
+  if (opts.signatureDataUrl) {
+    // Embed drawn signature image when one was captured.
+    const base64 = opts.signatureDataUrl.split(",")[1];
+    const sigBytes = Buffer.from(base64, "base64");
+    const sigImage = opts.signatureDataUrl.startsWith("data:image/png")
+      ? await doc.embedPng(sigBytes)
+      : await doc.embedJpg(sigBytes);
 
-  const maxW = width - margin * 2;
-  const maxH = 130;
-  const dims = sigImage.scaleToFit(maxW, maxH);
-  const imgY = y - dims.height;
+    const maxW = width - margin * 2;
+    const maxH = 130;
+    const dims = sigImage.scaleToFit(maxW, maxH);
+    const imgY = y - dims.height;
 
-  // Border around signature
-  page.drawRectangle({
-    x: margin - 2,
-    y: imgY - 2,
-    width: dims.width + 4,
-    height: dims.height + 4,
-    borderColor: rgb(0.8, 0.8, 0.8),
-    borderWidth: 1,
-  });
+    page.drawRectangle({
+      x: margin - 2,
+      y: imgY - 2,
+      width: dims.width + 4,
+      height: dims.height + 4,
+      borderColor: rgb(0.8, 0.8, 0.8),
+      borderWidth: 1,
+    });
 
-  page.drawImage(sigImage, {
-    x: margin,
-    y: imgY,
-    width: dims.width,
-    height: dims.height,
-  });
+    page.drawImage(sigImage, {
+      x: margin,
+      y: imgY,
+      width: dims.width,
+      height: dims.height,
+    });
+  } else {
+    // Typed legal name is a valid electronic signature path.
+    page.drawRectangle({
+      x: margin - 2,
+      y: y - 54,
+      width: width - margin * 2 + 4,
+      height: 54,
+      borderColor: rgb(0.8, 0.8, 0.8),
+      borderWidth: 1,
+    });
+    page.drawText(`/s/ ${pdfSafe(opts.signerName)}`, {
+      x: margin + 8,
+      y: y - 35,
+      size: 18,
+      font: boldFont,
+      color: rgb(0, 0, 0),
+    });
+    y -= 66;
+  }
 
   // "Electronically signed via MatFlow"
   page.drawText("Electronically signed via MatFlow", {
