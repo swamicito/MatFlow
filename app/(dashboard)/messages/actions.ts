@@ -6,7 +6,25 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { requirePermission } from "@/lib/auth/current-role";
 import { isPlatformAdmin } from "@/lib/auth/platform-admin";
 import { getCurrentStudentIdentity } from "@/lib/auth/current-student";
+import { getCurrentGymId } from "@/lib/auth/current-gym";
 import { notifyStudentsOfOwnerMessage } from "@/lib/messaging/notify-student";
+import { notifyStaffOfStudentMessage } from "@/lib/messaging/notify-staff";
+
+/**
+ * Containment for server-action invocation: these actions use the admin
+ * client, so nothing enforces tenancy implicitly. The passed gymId must match
+ * the caller's verified active gym (membership-checked cookie/session, or a
+ * platform-admin entry context). Without this, any authenticated user could
+ * pass another gym's id and read/write its messages.
+ */
+async function verifyGymAccess(gymId: string): Promise<boolean> {
+  try {
+    const verified = await getCurrentGymId();
+    return verified === gymId;
+  } catch {
+    return false;
+  }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -51,6 +69,7 @@ export type StudentOption = { id: string; full_name: string; email: string };
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function listConversations(gymId: string): Promise<ConversationSummary[]> {
+  if (!(await verifyGymAccess(gymId))) return [];
   const admin = createAdminClient() as any;
 
   const { data: convs } = await admin
@@ -113,6 +132,7 @@ export async function getConversationDetail(
   conversationId: string,
   gymId: string,
 ): Promise<ConversationDetail | null> {
+  if (!(await verifyGymAccess(gymId))) return null;
   const admin = createAdminClient() as any;
 
   const { data: conv } = await admin
@@ -180,6 +200,7 @@ export async function createConversation(
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   if (!studentIds.length) return { ok: false, error: "Select at least one student." };
   if (!firstMessage.trim()) return { ok: false, error: "Message cannot be empty." };
+  if (!(await verifyGymAccess(gymId))) return { ok: false, error: "Gym access denied." };
 
   const admin = createAdminClient() as any;
 
@@ -230,6 +251,7 @@ export async function sendOwnerMessage(
   content: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!content.trim()) return { ok: false, error: "Message cannot be empty." };
+  if (!(await verifyGymAccess(gymId))) return { ok: false, error: "Gym access denied." };
 
   const admin = createAdminClient() as any;
 
@@ -270,6 +292,7 @@ export async function sendOwnerMessage(
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function listStudentsForGym(gymId: string): Promise<StudentOption[]> {
+  if (!(await verifyGymAccess(gymId))) return [];
   const admin = createAdminClient() as any;
   const { data } = await admin
     .from("students")
@@ -299,6 +322,9 @@ export async function deleteConversation(
   ]);
   if (!permCheck.ok && !isPA) {
     return { ok: false, error: "You don't have permission to delete threads." };
+  }
+  if (!(await verifyGymAccess(gymId))) {
+    return { ok: false, error: "Gym access denied." };
   }
 
   const admin = createAdminClient() as any;
@@ -482,7 +508,118 @@ export async function sendStudentMessage(
 
   if (error) return { ok: false, error: error.message };
 
+  // Notify gym staff (email, debounced). Fire-and-forget — a notification
+  // failure must never fail the send itself.
+  const [{ data: convRow }, { data: studentRow }] = await Promise.all([
+    admin.from("conversations").select("gym_id").eq("id", conversationId).maybeSingle(),
+    admin.from("students").select("full_name").eq("id", studentId).maybeSingle(),
+  ]);
+  if (convRow?.gym_id) {
+    notifyStaffOfStudentMessage({
+      conversationId,
+      gymId: convRow.gym_id,
+      studentName: studentRow?.full_name ?? "A student",
+      senderStudentId: studentId,
+      content: content.trim(),
+    }).catch((err) =>
+      console.error(`[messaging] staff notify failed conversation=${conversationId}:`, err),
+    );
+  }
+
   revalidatePath(`/portal/messages/${conversationId}`);
   revalidatePath("/portal/messages");
   return { ok: true };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Owner – unread summary for the topbar bell + sidebar badge
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type MessageAlert = {
+  conversationId: string;
+  studentNames: string;
+  preview: string;
+  unreadCount: number;
+  latestAt: string;
+};
+
+export type MessageAlertsResult = {
+  totalUnread: number;
+  threads: MessageAlert[];
+};
+
+/**
+ * Lightweight unread summary polled by the dashboard shell. Derived directly
+ * from unread student messages — no separate notification state, so reading
+ * a thread clears the bell automatically.
+ */
+export async function getMessageAlerts(gymId: string): Promise<MessageAlertsResult> {
+  if (!(await verifyGymAccess(gymId))) return { totalUnread: 0, threads: [] };
+  const admin = createAdminClient() as any;
+
+  const { data: convs } = await admin
+    .from("conversations")
+    .select("id")
+    .eq("gym_id", gymId)
+    .limit(200);
+
+  if (!convs || convs.length === 0) return { totalUnread: 0, threads: [] };
+  const convIds: string[] = convs.map((c: any) => c.id);
+
+  const { data: unreadRows } = await admin
+    .from("messages")
+    .select("conversation_id, content, created_at")
+    .in("conversation_id", convIds)
+    .eq("sender_type", "student")
+    .is("read_at", null)
+    .order("created_at", { ascending: false })
+    .limit(500);
+
+  if (!unreadRows || unreadRows.length === 0) return { totalUnread: 0, threads: [] };
+
+  // Group by conversation: count + newest preview/timestamp.
+  const byConv = new Map<string, { count: number; preview: string; latestAt: string }>();
+  for (const m of unreadRows) {
+    const cur = byConv.get(m.conversation_id);
+    if (cur) {
+      cur.count += 1;
+    } else {
+      byConv.set(m.conversation_id, {
+        count: 1,
+        preview: m.content ?? "",
+        latestAt: m.created_at,
+      });
+    }
+  }
+
+  const alertConvIds = Array.from(byConv.keys());
+  const { data: partRows } = await admin
+    .from("conversation_participants")
+    .select("conversation_id, students(full_name)")
+    .in("conversation_id", alertConvIds);
+
+  const namesByConv = new Map<string, string>();
+  for (const p of partRows ?? []) {
+    const s: any = Array.isArray(p.students) ? p.students[0] : p.students;
+    if (!s?.full_name) continue;
+    const cur = namesByConv.get(p.conversation_id);
+    namesByConv.set(p.conversation_id, cur ? `${cur}, ${s.full_name}` : s.full_name);
+  }
+
+  const threads: MessageAlert[] = alertConvIds
+    .map((id) => {
+      const g = byConv.get(id)!;
+      return {
+        conversationId: id,
+        studentNames: namesByConv.get(id) ?? "Student",
+        preview: g.preview.length > 80 ? `${g.preview.slice(0, 77)}…` : g.preview,
+        unreadCount: g.count,
+        latestAt: g.latestAt,
+      };
+    })
+    .sort((a, b) => (a.latestAt < b.latestAt ? 1 : -1))
+    .slice(0, 10);
+
+  const totalUnread = unreadRows.length;
+  return { totalUnread, threads };
 }

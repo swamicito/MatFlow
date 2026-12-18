@@ -14,6 +14,7 @@ import { getCurrentStudentIdentity } from "@/lib/auth/current-student";
 import { getCurrentGymId, listVisibleGyms, type GymContext } from "@/lib/auth/current-gym";
 import { isPlatformAdmin } from "@/lib/auth/platform-admin";
 import { GymSelectButton } from "@/components/layout/gym-select-button";
+import { MessageAlertsProvider } from "@/components/layout/message-alerts";
 import { getPlatformGate } from "@/lib/platform/billing";
 import { GraceBanner, LockedScreen } from "@/components/layout/platform-gate";
 
@@ -150,13 +151,15 @@ export default async function DashboardLayout({
   }
 
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
-      <Sidebar role={role} />
-      <div className="flex-1 flex flex-col min-w-0">
-        {gate.state === "grace" && <GraceBanner daysLeft={gate.daysLeft} />}
-        <Topbar role={role} gyms={gyms} activeGymId={gymId} studentId={studentId} userEmail={user.email ?? null} platformAdmin={platformAdmin} />
-        <main className="flex-1 p-6 md:p-8">{children}</main>
+    <MessageAlertsProvider gymId={gymId}>
+      <div className="flex min-h-screen bg-background text-foreground">
+        <Sidebar role={role} />
+        <div className="flex-1 flex flex-col min-w-0">
+          {gate.state === "grace" && <GraceBanner daysLeft={gate.daysLeft} />}
+          <Topbar role={role} gyms={gyms} activeGymId={gymId} studentId={studentId} userEmail={user.email ?? null} platformAdmin={platformAdmin} />
+          <main className="flex-1 p-6 md:p-8">{children}</main>
+        </div>
       </div>
-    </div>
+    </MessageAlertsProvider>
   );
 }
