@@ -4,6 +4,7 @@
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentGymId } from "@/lib/auth/current-gym";
+import { getCurrentStudentIdentity } from "@/lib/auth/current-student";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -215,6 +216,9 @@ export async function listClassesForStudent(
   gymId: string,
   studentId: string,
 ): Promise<ClassWithBooking[]> {
+  const identity = await getCurrentStudentIdentity();
+  if (identity?.studentId !== studentId || identity.gymId !== gymId) return [];
+
   const admin = createAdminClient() as any;
 
   const { data: rows } = await admin
@@ -264,6 +268,9 @@ export async function listMyBookings(
   studentId: string,
   gymId: string,
 ): Promise<ClassRow[]> {
+  const identity = await getCurrentStudentIdentity();
+  if (identity?.studentId !== studentId || identity.gymId !== gymId) return [];
+
   const admin = createAdminClient() as any;
 
   const { data: bookings } = await admin
@@ -308,16 +315,23 @@ export async function bookClass(
   classId: string,
   studentId: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  const identity = await getCurrentStudentIdentity();
+  if (identity?.studentId !== studentId) {
+    return { ok: false, error: "Student not found." };
+  }
+
   const admin = createAdminClient() as any;
 
   // Check current booking count vs capacity
   const { data: cls } = await admin
     .from("classes")
-    .select("capacity")
+    .select("capacity, gym_id")
     .eq("id", classId)
     .maybeSingle();
 
-  if (!cls) return { ok: false, error: "Class not found." };
+  if (!cls || cls.gym_id !== identity.gymId) {
+    return { ok: false, error: "Class not found." };
+  }
 
   const { count } = await admin
     .from("class_bookings")
@@ -351,6 +365,11 @@ export async function cancelBooking(
   classId: string,
   studentId: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  const identity = await getCurrentStudentIdentity();
+  if (identity?.studentId !== studentId) {
+    return { ok: false, error: "Student not found." };
+  }
+
   const admin = createAdminClient() as any;
   const { error } = await admin
     .from("class_bookings")

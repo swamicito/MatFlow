@@ -6,7 +6,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentGymId } from "@/lib/auth/current-gym";
 import { requireConnectedGym } from "@/lib/stripe-connect";
 import { getCurrentRole } from "@/lib/auth/current-role";
-import { can } from "@/lib/permissions";
+import { getCurrentStudentIdentity } from "@/lib/auth/current-student";
+import { can, type Permission } from "@/lib/permissions";
 import { INSTRUCTIONAL_CATEGORIES, type InstructionalCategory } from "@/lib/ondemand";
 import type { Database } from "@/lib/supabase/types";
 
@@ -22,6 +23,34 @@ function stripeErr(e: unknown): string {
   if (typeof e === "object" && e !== null && "message" in e)
     return (e as { message: string }).message;
   return "Unexpected Stripe error.";
+}
+
+async function canAccessStudentLibrary(
+  studentId: string,
+  permission: Permission,
+  allowSelf = true,
+): Promise<{ ok: true; gymId: string } | { ok: false }> {
+  if (allowSelf) {
+    const identity = await getCurrentStudentIdentity();
+    if (identity?.studentId === studentId) {
+      return identity.gymId ? { ok: true, gymId: identity.gymId } : { ok: false };
+    }
+  }
+
+  const [role, gymId] = await Promise.all([
+    getCurrentRole(),
+    getCurrentGymId(),
+  ]);
+  if (!gymId || !can(role, permission)) return { ok: false };
+
+  const supabase = createAdminClient() as any;
+  const { data: student } = await supabase
+    .from("students")
+    .select("gym_id")
+    .eq("id", studentId)
+    .maybeSingle();
+  if (student?.gym_id !== gymId) return { ok: false };
+  return { ok: true, gymId };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -167,6 +196,9 @@ export async function createInstructionalCheckout(
   successUrl: string,
   cancelUrl: string,
 ): Promise<ActionResult<{ url: string }>> {
+  const access = await canAccessStudentLibrary(studentId, "view_ondemand");
+  if (!access.ok) return { ok: false, error: "Student not found." };
+
   const supabase = createAdminClient() as any;
 
   const [studentRes, instRes] = await Promise.all([
@@ -183,7 +215,9 @@ export async function createInstructionalCheckout(
   ]);
 
   if (!studentRes.data) return { ok: false, error: "Student not found." };
-  if (!instRes.data) return { ok: false, error: "Instructional not found." };
+  if (!instRes.data || instRes.data.gym_id !== access.gymId) {
+    return { ok: false, error: "Instructional not found." };
+  }
   const student = studentRes.data;
   const inst = instRes.data;
 
@@ -295,18 +329,22 @@ export async function grantFreeAccess(
   studentId: string,
   instructionalId: string,
 ): Promise<ActionResult> {
+  const access = await canAccessStudentLibrary(studentId, "edit_ondemand", false);
+  if (!access.ok) return { ok: false, error: "Student not found." };
+
   const supabase = createAdminClient() as any;
   const instRes = await supabase
     .from("instructionals")
     .select("gym_id, is_free, price_cents")
     .eq("id", instructionalId)
     .maybeSingle();
-  if (!instRes.data) return { ok: false, error: "Instructional not found." };
-  const gymId = await getCurrentGymId();
+  if (!instRes.data || instRes.data.gym_id !== access.gymId) {
+    return { ok: false, error: "Instructional not found." };
+  }
 
   const { error } = await supabase.from("instructional_purchases").upsert(
     {
-      gym_id: gymId ?? instRes.data.gym_id,
+      gym_id: access.gymId,
       student_id: studentId,
       instructional_id: instructionalId,
       amount_cents: 0,
@@ -344,7 +382,18 @@ export async function saveWatchProgress(
   positionSeconds: number,
   durationSeconds: number | null,
 ): Promise<void> {
+  const access = await canAccessStudentLibrary(studentId, "view_ondemand");
+  if (!access.ok) return;
+
   const supabase = createAdminClient() as any;
+  const { data: inst } = await supabase
+    .from("instructionals")
+    .select("id")
+    .eq("id", instructionalId)
+    .eq("gym_id", access.gymId)
+    .maybeSingle();
+  if (!inst) return;
+
   const pct =
     durationSeconds && durationSeconds > 0
       ? Math.min(100, Math.round((positionSeconds / durationSeconds) * 100))
@@ -378,15 +427,11 @@ export async function getStudentOnDemandData(studentId: string): Promise<
     catalogue: StudentLibraryItem[];
   }>
 > {
-  const supabase = createAdminClient() as any;
+  const access = await canAccessStudentLibrary(studentId, "view_ondemand");
+  if (!access.ok) return { ok: false, error: "Student not found." };
 
-  const gymRes = await supabase
-    .from("students")
-    .select("gym_id")
-    .eq("id", studentId)
-    .maybeSingle();
-  const gymId = gymRes.data?.gym_id;
-  if (!gymId) return { ok: false, error: "Student not found." };
+  const supabase = createAdminClient() as any;
+  const gymId = access.gymId;
 
   const [instRes, purchasesRes, progressRes] = await Promise.all([
     supabase

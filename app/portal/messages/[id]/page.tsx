@@ -1,7 +1,8 @@
 import { redirect, notFound } from "next/navigation";
-import { getCurrentStudentIdentity } from "@/lib/auth/current-student";
+import { getCurrentStudentIdentityState } from "@/lib/auth/current-student";
 import { getStudentConversationDetail } from "@/app/(dashboard)/messages/actions";
 import { PortalThread } from "@/components/portal/portal-thread";
+import { NoStudentProfile } from "@/components/portal/no-student-profile";
 
 export const dynamic = "force-dynamic";
 
@@ -12,8 +13,9 @@ export default async function PortalConversationPage({
 }) {
   const { id } = await params;
 
-  const identity = await getCurrentStudentIdentity();
-  if (!identity) redirect("/login");
+  const { authenticated, identity } = await getCurrentStudentIdentityState();
+  if (!authenticated) redirect("/login");
+  if (!identity) return <NoStudentProfile />;
 
   const detail = await getStudentConversationDetail(id, identity.studentId);
   if (!detail) notFound();

@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentGymId } from "@/lib/auth/current-gym";
 import { getCurrentRole } from "@/lib/auth/current-role";
+import { getCurrentStudentIdentity } from "@/lib/auth/current-student";
 import { can } from "@/lib/permissions";
 import {
   ATTENDANCE_TIERS,
@@ -59,6 +60,26 @@ export type StudentProgress = {
   challenges: StudentChallengeView[];
 };
 
+async function staffStudentAccess(
+  studentId: string,
+  permission: Parameters<typeof can>[1],
+): Promise<{ ok: true; gymId: string } | { ok: false }> {
+  const [role, gymId] = await Promise.all([
+    getCurrentRole(),
+    getCurrentGymId(),
+  ]);
+  if (!gymId || !can(role, permission)) return { ok: false };
+
+  const supabase = createAdminClient() as any;
+  const { data: student } = await supabase
+    .from("students")
+    .select("gym_id")
+    .eq("id", studentId)
+    .maybeSingle();
+  if (student?.gym_id !== gymId) return { ok: false };
+  return { ok: true, gymId };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // getStudentProgress: one round-trip view used by the Progress section.
 // Also awards any missing badges as a side effect.
@@ -69,6 +90,11 @@ export async function getStudentProgress(
 ): Promise<ActionResult<StudentProgress>> {
   if (!studentId) return { ok: false, error: "studentId required" };
   const supabase = createAdminClient() as any;
+  const [identity, role, activeGymId] = await Promise.all([
+    getCurrentStudentIdentity(),
+    getCurrentRole(),
+    getCurrentGymId(),
+  ]);
 
   const [studentRes, attendanceRes, goalRes, beltRes, badgesRes] = await Promise.all([
     supabase.from("students").select("id, gym_id, belt_rank").eq("id", studentId).single(),
@@ -95,6 +121,12 @@ export async function getStudentProgress(
 
   if (studentRes.error || !studentRes.data) {
     return { ok: false, error: studentRes.error?.message ?? "Student not found" };
+  }
+  const isOwnPortalStudent = identity?.studentId === studentId;
+  const isStaffInStudentGym =
+    can(role, "view_students") && activeGymId === studentRes.data.gym_id;
+  if (!isOwnPortalStudent && !isStaffInStudentGym) {
+    return { ok: false, error: "Student not found" };
   }
   if (attendanceRes.error) return { ok: false, error: attendanceRes.error.message };
 
@@ -230,8 +262,8 @@ export async function setWeeklyGoal(
   studentId: string,
   weeklyTarget: number,
 ): Promise<ActionResult> {
-  const role = await getCurrentRole();
-  if (!can(role, "edit_students")) {
+  const access = await staffStudentAccess(studentId, "edit_students");
+  if (!access.ok) {
     return { ok: false, error: "You don't have permission to edit students." };
   }
   if (!WEEKLY_TARGET_OPTIONS.includes(weeklyTarget as WeeklyTarget)) {
@@ -264,6 +296,10 @@ export async function joinChallenge(
   if (!challengeId || !studentId) {
     return { ok: false, error: "Missing challenge or student." };
   }
+  const access = await staffStudentAccess(studentId, "edit_students");
+  if (!access.ok) {
+    return { ok: false, error: "You don't have permission to edit students." };
+  }
   const supabase = createAdminClient() as any;
   const { error } = await supabase
     .from("challenge_participants")
@@ -281,6 +317,10 @@ export async function leaveChallenge(
   challengeId: string,
   studentId: string,
 ): Promise<ActionResult> {
+  const access = await staffStudentAccess(studentId, "edit_students");
+  if (!access.ok) {
+    return { ok: false, error: "You don't have permission to edit students." };
+  }
   const supabase = createAdminClient() as any;
   const { error } = await supabase
     .from("challenge_participants")

@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requirePermission } from "@/lib/auth/current-role";
 import { isPlatformAdmin } from "@/lib/auth/platform-admin";
+import { getCurrentStudentIdentity } from "@/lib/auth/current-student";
 import { notifyStudentsOfOwnerMessage } from "@/lib/messaging/notify-student";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -333,6 +334,9 @@ export async function deleteConversation(
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function listStudentConversations(studentId: string): Promise<ConversationSummary[]> {
+  const identity = await getCurrentStudentIdentity();
+  if (identity?.studentId !== studentId) return [];
+
   const admin = createAdminClient() as any;
 
   const { data: partRows } = await admin
@@ -388,6 +392,9 @@ export async function getStudentConversationDetail(
   conversationId: string,
   studentId: string,
 ): Promise<ConversationDetail | null> {
+  const identity = await getCurrentStudentIdentity();
+  if (identity?.studentId !== studentId) return null;
+
   const admin = createAdminClient() as any;
 
   // Verify student is a participant
@@ -449,6 +456,10 @@ export async function sendStudentMessage(
   studentId: string,
   content: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  const identity = await getCurrentStudentIdentity();
+  if (identity?.studentId !== studentId) {
+    return { ok: false, error: "Student not found." };
+  }
   if (!content.trim()) return { ok: false, error: "Message cannot be empty." };
 
   const admin = createAdminClient() as any;

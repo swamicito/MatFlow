@@ -22,6 +22,7 @@ export type SendEmailInput = {
   body: string;           // plain text
   html?: string;          // optional HTML version
   fromName?: string;
+  replyTo?: string;
 };
 
 export type SendSmsInput = {
@@ -68,6 +69,7 @@ export async function sendEmail(input: SendEmailInput): Promise<SendResult> {
       subject: input.subject,
       text: input.body,
       html: input.html, // Use HTML if provided, otherwise Resend will auto-generate from text
+      ...(input.replyTo ? { replyTo: input.replyTo } : {}),
     });
 
     if (error) {

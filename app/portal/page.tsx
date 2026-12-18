@@ -1,16 +1,18 @@
 import { redirect } from "next/navigation";
-import { getCurrentStudentIdentity } from "@/lib/auth/current-student";
+import { getCurrentStudentIdentityState } from "@/lib/auth/current-student";
 import { getPortalDashboard } from "./actions";
 import { PortalHome } from "@/components/portal/portal-home";
+import { NoStudentProfile } from "@/components/portal/no-student-profile";
 
 export const dynamic = "force-dynamic";
 
 export default async function PortalPage() {
-  const identity = await getCurrentStudentIdentity();
-  if (!identity) redirect("/login");
+  const { authenticated, identity } = await getCurrentStudentIdentityState();
+  if (!authenticated) redirect("/login");
+  if (!identity) return <NoStudentProfile />;
 
   const data = await getPortalDashboard(identity.studentId);
-  if (!data) redirect("/login?error=no_student");
+  if (!data) return <NoStudentProfile />;
 
   return <PortalHome data={data} />;
 }

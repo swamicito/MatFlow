@@ -122,14 +122,15 @@ export function computeMaxConsistentWeeks(
 export async function checkAndAwardBadges(
   userId: string,
   gymId: string,
+  studentId: string,
 ): Promise<UserBadge[]> {
   const admin = createAdminClient() as any;
 
   // ── Round 1 (parallel) ─────────────────────────────────────────────────────
   // Fetch everything that doesn't require knowing which badge types are
   // unevaluated: passport state, earned badge ids, full badge catalogue,
-  // student_auth mapping, and challenge completion count.
-  const [passportRes, earnedRes, allBadgesRes, studentAuthRes, challengesDoneRes] =
+  // and challenge completion count.
+  const [passportRes, earnedRes, allBadgesRes, challengesDoneRes] =
     await Promise.all([
       admin
         .from("user_passport")
@@ -143,11 +144,6 @@ export async function checkAndAwardBadges(
         .eq("user_id", userId)
         .eq("gym_id", gymId),
       admin.from("badges").select("*"),
-      admin
-        .from("student_auth")
-        .select("student_id")
-        .eq("auth_user_id", userId)
-        .maybeSingle(),
       admin
         .from("user_challenge_progress")
         .select("id", { count: "exact", head: true })
@@ -164,7 +160,7 @@ export async function checkAndAwardBadges(
   );
   const allBadges = (allBadgesRes.data ?? []) as Badge[];
   const challengesCompleted = (challengesDoneRes.count ?? 0) as number;
-  const studentId = (studentAuthRes.data as any)?.student_id as string | undefined;
+  const resolvedStudentId = studentId;
 
   // ── Round 2 (conditional, parallel) ───────────────────────────────────────
   // Run only the DB lookups needed by unevaluated badge types.
@@ -180,7 +176,7 @@ export async function checkAndAwardBadges(
   let beltOrdinal        = -1;
   let maxConsistentWeeks = 0;
 
-  if (studentId) {
+  if (resolvedStudentId) {
     await Promise.all([
       // Attendance — full rows when weekly_consistency is needed;
       // count-only when only classes_attended badges are unevaluated.
@@ -190,7 +186,7 @@ export async function checkAndAwardBadges(
               const { data } = await admin
                 .from("attendance")
                 .select("class_date")
-                .eq("student_id", studentId);
+                .eq("student_id", resolvedStudentId);
               const rows = (data ?? []) as Array<{ class_date: string }>;
               classesAttended    = rows.length;
               maxConsistentWeeks = computeMaxConsistentWeeks(rows);
@@ -198,7 +194,7 @@ export async function checkAndAwardBadges(
               const { count } = await admin
                 .from("attendance")
                 .select("id", { count: "exact", head: true })
-                .eq("student_id", studentId);
+                .eq("student_id", resolvedStudentId);
               classesAttended = (count ?? 0) as number;
             }
           })()
@@ -210,7 +206,7 @@ export async function checkAndAwardBadges(
             const { data } = await admin
               .from("students")
               .select("belt_rank")
-              .eq("id", studentId)
+              .eq("id", resolvedStudentId)
               .maybeSingle();
             beltOrdinal = BELT_ORDINAL[(data as any)?.belt_rank ?? ""] ?? -1;
           })()

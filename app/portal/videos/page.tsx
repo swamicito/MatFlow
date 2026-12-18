@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import { getCurrentStudentIdentity } from "@/lib/auth/current-student";
+import { getCurrentStudentIdentityState } from "@/lib/auth/current-student";
 import {
   getPortalDashboard,
   getPurchasableVideos,
@@ -9,12 +9,14 @@ import {
 import { VideoStore } from "@/components/portal/video-store";
 import { Play, CheckCircle2, Clock } from "lucide-react";
 import { formatDuration } from "@/lib/portal-utils";
+import { NoStudentProfile } from "@/components/portal/no-student-profile";
 
 export const dynamic = "force-dynamic";
 
 export default async function VideosPage() {
-  const identity = await getCurrentStudentIdentity();
-  if (!identity) redirect("/login");
+  const { authenticated, identity } = await getCurrentStudentIdentityState();
+  if (!authenticated) redirect("/login");
+  if (!identity) return <NoStudentProfile />;
 
   const data = await getPortalDashboard(identity.studentId);
   if (!data) redirect("/login?error=no_student");

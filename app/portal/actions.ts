@@ -131,9 +131,21 @@ export type PortalDashboardData = {
   };
 };
 
+async function isCurrentPortalStudent(studentId: string): Promise<boolean> {
+  const identity = await getCurrentStudentIdentity();
+  return identity?.studentId === studentId;
+}
+
+async function isCurrentPortalGym(gymId: string): Promise<boolean> {
+  const identity = await getCurrentStudentIdentity();
+  return identity?.gymId === gymId;
+}
+
 export async function getPortalDashboard(
   studentId: string,
 ): Promise<PortalDashboardData | null> {
+  if (!(await isCurrentPortalStudent(studentId))) return null;
+
   const admin = createAdminClient() as any;
 
   // Fetch everything in parallel
@@ -322,6 +334,8 @@ export async function getPortalDashboard(
 export async function getGymProducts(
   gymId: string,
 ): Promise<PortalProduct[]> {
+  if (!(await isCurrentPortalGym(gymId))) return [];
+
   const admin = createAdminClient() as any;
   const { data } = await admin
     .from("products")
@@ -338,6 +352,8 @@ export async function getGymProducts(
  * charges-enabled Connect account must NOT present buy buttons.
  */
 export async function getGymPaymentsReady(gymId: string): Promise<boolean> {
+  if (!(await isCurrentPortalGym(gymId))) return false;
+
   const admin = createAdminClient() as any;
   const { data } = await admin
     .from("gyms")
@@ -355,6 +371,10 @@ export async function createStudentPortalSession(
   studentId: string,
   returnUrl: string,
 ): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  if (!(await isCurrentPortalStudent(studentId))) {
+    return { ok: false, error: "Student not found." };
+  }
+
   const admin = createAdminClient() as any;
 
   // Get student's stripe customer id
@@ -419,6 +439,10 @@ export async function createProductCheckout(
   successUrl: string,
   cancelUrl: string,
 ): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  if (!(await isCurrentPortalStudent(studentId))) {
+    return { ok: false, error: "Student not found." };
+  }
+
   const admin = createAdminClient() as any;
 
   const [{ data: student }, { data: product }] = await Promise.all([
@@ -538,6 +562,10 @@ export async function createInstructionalCheckoutPortal(
   successUrl: string,
   cancelUrl: string,
 ): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  if (!(await isCurrentPortalStudent(studentId))) {
+    return { ok: false, error: "Student not found." };
+  }
+
   const admin = createAdminClient() as any;
 
   const [{ data: student }, { data: inst }] = await Promise.all([
@@ -665,6 +693,8 @@ export type PortalPurchasableVideo = {
 };
 
 export async function getPurchasableVideos(studentId: string): Promise<PortalPurchasableVideo[]> {
+  if (!(await isCurrentPortalStudent(studentId))) return [];
+
   const admin = createAdminClient() as any;
 
   const { data: student } = await admin
@@ -698,6 +728,10 @@ export async function claimFreeVideo(
   studentId: string,
   instructionalId: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!(await isCurrentPortalStudent(studentId))) {
+    return { ok: false, error: "Student not found." };
+  }
+
   const admin = createAdminClient() as any;
 
   const [{ data: student }, { data: inst }] = await Promise.all([
@@ -755,6 +789,10 @@ export async function getPortalWaivers(studentId: string): Promise<{
   signedWaivers: PortalWaiver[];
   gymId: string | null;
 }> {
+  if (!(await isCurrentPortalStudent(studentId))) {
+    return { templates: [], signedWaivers: [], gymId: null };
+  }
+
   const admin = createAdminClient() as any;
 
   const { data: student } = await admin

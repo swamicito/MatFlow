@@ -1,22 +1,16 @@
-import { getCurrentStudentIdentity } from "@/lib/auth/current-student";
+import { redirect } from "next/navigation";
+import { getCurrentStudentIdentityState } from "@/lib/auth/current-student";
 import { listClassesForStudent, listMyBookings } from "@/app/(dashboard)/schedule/actions";
 import { PortalSchedule } from "@/components/portal/portal-schedule";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { CalendarDays } from "lucide-react";
+import { NoStudentProfile } from "@/components/portal/no-student-profile";
 
 export default async function PortalSchedulePage() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
-  const identity = await getCurrentStudentIdentity();
-
-  if (!identity) {
-    return (
-      <div className="flex flex-col items-center gap-3 py-24 text-center">
-        <CalendarDays className="h-8 w-8 text-[#555]" />
-        <p className="text-sm text-[#9CA3AF]">Sign in to view the class schedule.</p>
-      </div>
-    );
-  }
+  const { authenticated, identity } = await getCurrentStudentIdentityState();
+  if (!authenticated) redirect("/login");
+  if (!identity) return <NoStudentProfile />;
 
   const gymId = identity.gymId;
 

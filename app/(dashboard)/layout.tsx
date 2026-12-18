@@ -10,6 +10,7 @@ import { Topbar } from "@/components/layout/topbar";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentRole } from "@/lib/auth/current-role";
+import { getCurrentStudentIdentity } from "@/lib/auth/current-student";
 import { getCurrentGymId, listVisibleGyms, type GymContext } from "@/lib/auth/current-gym";
 import { isPlatformAdmin } from "@/lib/auth/platform-admin";
 import { GymSelectButton } from "@/components/layout/gym-select-button";
@@ -18,22 +19,12 @@ import { GraceBanner, LockedScreen } from "@/components/layout/platform-gate";
 
 /**
  * Looks up whether the currently authenticated Supabase user is also linked
- * to a student record. Returns their student_id or null.
+ * to a student record in the active gym. Returns their student_id or null.
  * Used to decide whether to show the 'My Training' button in the topbar.
  */
 async function getSessionStudentId(): Promise<string | null> {
   try {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return null;
-
-    const admin = createAdminClient() as any;
-    const { data } = await admin
-      .from("student_auth")
-      .select("student_id")
-      .eq("auth_user_id", user.id)
-      .maybeSingle();
-    return (data?.student_id as string) ?? null;
+    return (await getCurrentStudentIdentity())?.studentId ?? null;
   } catch {
     return null;
   }

@@ -59,7 +59,10 @@ export async function getOrCreatePassport(
 
   const { data: created, error } = await admin
     .from("user_passport")
-    .insert({ user_id: userId, gym_id: gymId })
+    .upsert(
+      { user_id: userId, gym_id: gymId },
+      { onConflict: "user_id,gym_id" },
+    )
     .select("*")
     .single();
 

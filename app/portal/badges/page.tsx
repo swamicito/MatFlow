@@ -1,11 +1,12 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Award, Zap, Shield } from "lucide-react";
-import { getCurrentStudentIdentity } from "@/lib/auth/current-student";
+import { getCurrentStudentIdentityState } from "@/lib/auth/current-student";
 import { getStudentProgress } from "@/app/(dashboard)/students/gamification-actions";
 import type { EarnedBadge } from "@/app/(dashboard)/students/gamification-actions";
 import { getBadgeMeta } from "@/lib/portal-utils";
 import { cn } from "@/lib/utils";
+import { NoStudentProfile } from "@/components/portal/no-student-profile";
 import type { ProgressSnapshot } from "@/lib/gamification";
 
 export const dynamic = "force-dynamic";
@@ -43,8 +44,9 @@ function lockedProgress(badge: EarnedBadge, snap: ProgressSnapshot): { cur: numb
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default async function BadgesPage() {
-  const identity = await getCurrentStudentIdentity();
-  if (!identity) redirect("/login");
+  const { authenticated, identity } = await getCurrentStudentIdentityState();
+  if (!authenticated) redirect("/login");
+  if (!identity) return <NoStudentProfile />;
 
   const result = await getStudentProgress(identity.studentId);
   if (!result.ok) redirect("/portal");

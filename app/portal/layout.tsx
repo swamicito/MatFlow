@@ -50,7 +50,7 @@ export default async function PortalLayout({ children }: { children: ReactNode }
   return (
     <div className="min-h-screen bg-black text-white">
       <PortalNav unreadMessages={unreadMessages} />
-      <main className="px-5 pb-24 pt-6 max-w-2xl mx-auto">
+      <main className="mx-auto max-w-2xl px-5 pb-24 pt-6 md:max-w-5xl md:px-8 md:pb-10 md:pt-8">
         {children}
       </main>
     </div>

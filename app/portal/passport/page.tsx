@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { redirect } from "next/navigation";
 import { Zap, Trophy } from "lucide-react";
-import { getCurrentStudentIdentity } from "@/lib/auth/current-student";
+import { getCurrentStudentIdentityState } from "@/lib/auth/current-student";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getOrCreatePassport, getPointLedger, awardDailyLoginBonus } from "@/lib/gamification/passport";
 import { getUserBadges, checkAndAwardBadges, getAllBadges, computeMaxConsistentWeeks } from "@/lib/gamification/badges";
@@ -10,21 +10,22 @@ import { PassportCard } from "@/components/gamification/PassportCard";
 import { ChallengesSection } from "@/components/gamification/ChallengesSection";
 import { BadgeToastTrigger } from "@/components/gamification/BadgeToastTrigger";
 import type { UserBadge } from "@/lib/gamification/types";
+import { NoStudentProfile } from "@/components/portal/no-student-profile";
 
 export const dynamic = "force-dynamic";
 
 // How-to-earn guide shown below the card
 const EARN_EXAMPLES = [
   { icon: "🥋", label: "Attend a class",          points: "+25 pts" },
-  { icon: "�", label: "Log in daily",            points: "+5 pts" },
+  { icon: "📅", label: "Log in daily",           points: "+5 pts" },
   { icon: "🔥", label: "3-day check-in streak",   points: "🏅 Badge" },
   { icon: "🏆", label: "Complete a challenge",    points: "+50 pts" },
 ];
 
 export default async function PassportPage() {
-  const identity = await getCurrentStudentIdentity();
-  if (!identity) redirect("/login");
-  if (!identity.gymId) redirect("/login?error=no_student");
+  const { authenticated, identity } = await getCurrentStudentIdentityState();
+  if (!authenticated) redirect("/login");
+  if (!identity?.gymId) return <NoStudentProfile />;
 
   const gymId = identity.gymId;
 
@@ -36,7 +37,7 @@ export default async function PassportPage() {
     .eq("id", identity.studentId)
     .maybeSingle();
 
-  if (!student) redirect("/login?error=no_student");
+  if (!student) return <NoStudentProfile />;
 
   const { full_name, belt_rank: currentBeltRank } =
     student as { full_name: string; belt_rank: string };
@@ -56,7 +57,7 @@ export default async function PassportPage() {
     getUserBadges(identity.authUserId, gymId),
     getPointLedger(identity.authUserId, gymId, 10),
     getActiveChallengesWithProgress(identity.authUserId, gymId),
-    checkAndAwardBadges(identity.authUserId, gymId).catch((): UserBadge[] => []),
+    checkAndAwardBadges(identity.authUserId, gymId, identity.studentId).catch((): UserBadge[] => []),
     getAllBadges(),
     // Attendance rows: used for classesAttended count AND weeklyConsistencyWeeks
     admin
@@ -78,11 +79,11 @@ export default async function PassportPage() {
   const challengesCompleted     = (challengeCountRes.count ?? 0) as number;
 
   return (
-    <div className="space-y-6 pb-4">
+    <div className="space-y-6 pb-4 md:grid md:grid-cols-[minmax(0,1fr)_360px] md:gap-8 md:space-y-0 lg:grid-cols-[minmax(0,1fr)_400px]">
       {/* Fire toasts for daily bonus + any badges earned during this page load */}
       <BadgeToastTrigger newBadges={newBadges} dailyBonus={dailyBonus} />
       {/* Header */}
-      <div>
+      <div className="md:col-span-2">
         <h1 className="text-2xl font-bold tracking-tight">My Passport</h1>
         <p className="text-sm text-[#555] mt-1">
           Track your progress, earn badges, and level up.
@@ -103,35 +104,37 @@ export default async function PassportPage() {
         dailyBonus={dailyBonus}
       />
 
-      {/* Active Challenges */}
-      <div className="space-y-3">
-        <div className="flex items-center gap-2">
-          <Trophy className="h-4 w-4 text-[#555]" />
-          <h2 className="text-sm font-semibold text-white">Active Challenges</h2>
-        </div>
-        <ChallengesSection challenges={challenges} />
-      </div>
-
-      {/* How to earn points */}
-      <div className="rounded-xl border border-[#1a1a1a] bg-[#0a0a0a] p-4 space-y-4">
-        <div className="flex items-center gap-2">
-          <Zap className="h-4 w-4 text-[#555]" />
-          <h2 className="text-sm font-semibold text-white">How to earn points</h2>
-        </div>
+      <aside className="space-y-6">
+        {/* Active Challenges */}
         <div className="space-y-3">
-          {EARN_EXAMPLES.map(({ icon, label, points }) => (
-            <div key={label} className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <span className="text-xl">{icon}</span>
-                <span className="text-sm text-[#9CA3AF]">{label}</span>
-              </div>
-              <span className="text-xs font-semibold text-white bg-[#1a1a1a] rounded-full px-2.5 py-1">
-                {points}
-              </span>
-            </div>
-          ))}
+          <div className="flex items-center gap-2">
+            <Trophy className="h-4 w-4 text-[#555]" />
+            <h2 className="text-sm font-semibold text-white">Active Challenges</h2>
+          </div>
+          <ChallengesSection challenges={challenges} />
         </div>
-      </div>
+
+        {/* How to earn points */}
+        <div className="rounded-xl border border-[#1a1a1a] bg-[#0a0a0a] p-4 space-y-4">
+          <div className="flex items-center gap-2">
+            <Zap className="h-4 w-4 text-[#555]" />
+            <h2 className="text-sm font-semibold text-white">How to earn points</h2>
+          </div>
+          <div className="space-y-3">
+            {EARN_EXAMPLES.map(({ icon, label, points }) => (
+              <div key={label} className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <span className="text-xl">{icon}</span>
+                  <span className="text-sm text-[#9CA3AF]">{label}</span>
+                </div>
+                <span className="text-xs font-semibold text-white bg-[#1a1a1a] rounded-full px-2.5 py-1">
+                  {points}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </aside>
     </div>
   );
 }

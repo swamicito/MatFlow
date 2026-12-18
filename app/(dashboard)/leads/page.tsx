@@ -10,12 +10,13 @@ export default async function LeadsPage() {
   const supabase = createAdminClient() as any;
   const gymId = await requireGymId();
 
-  const [leadsRes, familiesRes] = await Promise.all([
+  const [leadsRes, familiesRes, gymRes] = await Promise.all([
     supabase.from("leads").select("*").eq("gym_id", gymId).order("created_at", { ascending: false }),
     supabase.from("family_accounts").select("*").eq("gym_id", gymId).order("parent_name", { ascending: true }),
+    supabase.from("gyms").select("name").eq("id", gymId).maybeSingle(),
   ]);
 
-  const error = leadsRes.error ?? familiesRes.error;
+  const error = leadsRes.error ?? familiesRes.error ?? gymRes.error;
 
   if (error) {
     return (
@@ -41,7 +42,11 @@ export default async function LeadsPage() {
         <NewLeadDialog />
       </div>
 
-      <LeadsTable leads={leads} families={families} />
+      <LeadsTable
+        leads={leads}
+        families={families}
+        gymName={gymRes.data?.name ?? "Your Gym"}
+      />
     </div>
   );
 }

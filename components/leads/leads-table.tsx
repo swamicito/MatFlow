@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Inbox, Users, UserPlus } from "lucide-react";
+import { Inbox, Mail, Users, UserPlus } from "lucide-react";
+import { toast } from "sonner";
 import { EmptyState } from "@/components/ui/empty-state";
 import {
   Table,
@@ -29,9 +30,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { LeadStatusBadge } from "@/components/leads/status-badge";
 import { LEAD_STATUSES, LEAD_STATUS_LABEL } from "@/lib/leads";
-import { updateLeadStatus } from "@/app/(dashboard)/leads/actions";
+import { sendLeadEmails, updateLeadStatus } from "@/app/(dashboard)/leads/actions";
 import {
   convertLeadToStudent,
   createFamily,
@@ -303,13 +305,165 @@ function ModeChip({
   );
 }
 
+function EmailLeadsDialog({
+  targets,
+  gymName,
+  onClose,
+}: {
+  targets: Lead[];
+  gymName: string;
+  onClose: () => void;
+}) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const isSingle = targets.length === 1;
+  const first = isSingle
+    ? targets[0].name.trim().split(/\s+/)[0] || "there"
+    : "{first_name}";
+  const [subject, setSubject] = useState(`${gymName} — quick question`);
+  const [body, setBody] = useState(
+    `Hi ${first},\n\nI wanted to reach out about training at ${isSingle ? gymName : "{gym_name}"}. Do you have any questions I can answer?\n\n— ${isSingle ? gymName : "{gym_name}"}`,
+  );
+  const [summary, setSummary] = useState<{
+    sent: number;
+    skipped: number;
+    failed: number;
+    failures: Array<{ leadId: string; name: string; error: string }>;
+  } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const emailable = targets.filter((lead) => lead.email?.trim()).length;
+  const skipped = targets.length - emailable;
+
+  function handleSend() {
+    setError(null);
+    setSummary(null);
+    startTransition(async () => {
+      const result = await sendLeadEmails({
+        leadIds: targets.map((lead) => lead.id),
+        subject,
+        body,
+      });
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setSummary(result.data);
+      if (result.data.failed === 0) {
+        toast.success(
+          `Email sent to ${result.data.sent} lead${result.data.sent !== 1 ? "s" : ""}` +
+            (result.data.skipped ? `, ${result.data.skipped} skipped` : ""),
+        );
+        router.refresh();
+      } else {
+        toast.warning(
+          `${result.data.sent} sent, ${result.data.skipped} skipped, ${result.data.failed} failed`,
+        );
+      }
+    });
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && !pending && onClose()}>
+      <DialogContent className="bg-[#0a0a0a] border-[#1f1f1f] text-white sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>
+            Email {isSingle ? targets[0].name : `${targets.length} selected leads`}
+          </DialogTitle>
+          <DialogDescription className="text-[#aaa]">
+            Sends from {gymName} through your configured MatFlow sender. Replies go to the gym contact or owner email.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-4">
+          <div className="rounded-lg border border-[#1f1f1f] bg-black px-3 py-2 text-xs text-[#888]">
+            {emailable} recipient{emailable !== 1 ? "s" : ""}
+            {skipped > 0 && ` · ${skipped} skipped (no email)`}
+            {!isSingle && " · Use {first_name} and {gym_name} for personalization"}
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="lead-email-subject">Subject</Label>
+            <Input
+              id="lead-email-subject"
+              value={subject}
+              onChange={(e) => setSubject(e.target.value)}
+              className={inputCls}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="lead-email-body">Body</Label>
+            <Textarea
+              id="lead-email-body"
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              rows={9}
+              className="bg-black border-[#222] focus-visible:ring-white/40 text-white placeholder:text-[#666] resize-y"
+            />
+          </div>
+
+          {error && (
+            <p className="text-sm text-red-400 border border-red-500/30 bg-red-500/10 rounded-md px-3 py-2">
+              {error}
+            </p>
+          )}
+
+          {summary && (
+            <div className="rounded-lg border border-[#1f1f1f] bg-black p-3 space-y-2">
+              <p className="text-sm text-white">
+                {summary.sent} sent · {summary.skipped} skipped · {summary.failed} failed
+              </p>
+              {summary.failures.map((failure) => (
+                <p key={failure.leadId} className="text-xs text-red-400">
+                  {failure.name}: {failure.error}
+                </p>
+              ))}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              variant="ghost"
+              onClick={onClose}
+              disabled={pending}
+              className="text-[#aaa] hover:text-white hover:bg-[#111]"
+            >
+              {summary ? "Done" : "Cancel"}
+            </Button>
+            <Button
+              onClick={handleSend}
+              disabled={pending || emailable === 0 || !subject.trim() || !body.trim()}
+              className="bg-white text-black hover:bg-white/90"
+            >
+              {pending ? "Sending..." : `Send to ${emailable}`}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function LeadsTable({
   leads,
   families = [],
+  gymName,
 }: {
   leads: Lead[];
   families?: Family[];
+  gymName: string;
 }) {
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [emailTargets, setEmailTargets] = useState<Lead[] | null>(null);
+
+  const selectedLeads = useMemo(
+    () => leads.filter((lead) => selectedIds.has(lead.id)),
+    [leads, selectedIds],
+  );
+  const allSelected = leads.length > 0 && selectedIds.size === leads.length;
+  const someSelected = selectedIds.size > 0 && !allSelected;
+
   if (leads.length === 0) {
     return (
       <EmptyState
@@ -321,40 +475,111 @@ export function LeadsTable({
     );
   }
 
+  function toggleLead(id: string, checked: boolean) {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  function toggleAll(checked: boolean) {
+    setSelectedIds(checked ? new Set(leads.map((lead) => lead.id)) : new Set());
+  }
+
   return (
-    <div className="overflow-x-auto">
-    <Table>
-      <TableHeader>
-        <TableRow className="border-[#1f1f1f] hover:bg-transparent">
-          <TableHead className="text-[#888] uppercase text-xs tracking-wider">Name</TableHead>
-          <TableHead className="text-[#888] uppercase text-xs tracking-wider">Phone</TableHead>
-          <TableHead className="text-[#888] uppercase text-xs tracking-wider">Email</TableHead>
-          <TableHead className="text-[#888] uppercase text-xs tracking-wider">Source</TableHead>
-          <TableHead className="text-[#888] uppercase text-xs tracking-wider">Status</TableHead>
-          <TableHead className="text-[#888] uppercase text-xs tracking-wider">Created</TableHead>
-          <TableHead className="text-right text-[#888] uppercase text-xs tracking-wider">
-            Actions
-          </TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {leads.map((lead) => (
-          <TableRow key={lead.id} className="border-[#1f1f1f] hover:bg-[#0a0a0a]">
-            <TableCell className="font-medium text-white">{lead.name}</TableCell>
-            <TableCell className="text-[#ccc]">{lead.phone ?? "—"}</TableCell>
-            <TableCell className="text-[#ccc]">{lead.email ?? "—"}</TableCell>
-            <TableCell className="text-[#ccc]">{lead.source ?? "—"}</TableCell>
-            <TableCell>
-              <StatusSelect id={lead.id} status={lead.status} />
-            </TableCell>
-            <TableCell className="text-[#888]">{formatDate(lead.created_at)}</TableCell>
-            <TableCell className="text-right">
-              <ConvertButton lead={lead} families={families} />
-            </TableCell>
+    <div className="space-y-3">
+      <div className="flex min-h-9 items-center justify-between gap-3">
+        <p className="text-sm text-[#666]">
+          {selectedIds.size > 0 ? `${selectedIds.size} selected` : "Select leads to email them together."}
+        </p>
+        {selectedIds.size > 0 && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setEmailTargets(selectedLeads)}
+            className="border-[#333] bg-black text-white hover:bg-[#111] hover:text-white"
+          >
+            <Mail className="h-4 w-4" />
+            Email selected
+          </Button>
+        )}
+      </div>
+
+      <div className="overflow-x-auto">
+      <Table>
+        <TableHeader>
+          <TableRow className="border-[#1f1f1f] hover:bg-transparent">
+            <TableHead className="w-10">
+              <input
+                type="checkbox"
+                aria-label="Select all leads"
+                checked={allSelected}
+                ref={(input) => {
+                  if (input) input.indeterminate = someSelected;
+                }}
+                onChange={(e) => toggleAll(e.target.checked)}
+                className="h-4 w-4 accent-white"
+              />
+            </TableHead>
+            <TableHead className="text-[#888] uppercase text-xs tracking-wider">Name</TableHead>
+            <TableHead className="text-[#888] uppercase text-xs tracking-wider">Phone</TableHead>
+            <TableHead className="text-[#888] uppercase text-xs tracking-wider">Email</TableHead>
+            <TableHead className="text-[#888] uppercase text-xs tracking-wider">Source</TableHead>
+            <TableHead className="text-[#888] uppercase text-xs tracking-wider">Status</TableHead>
+            <TableHead className="text-[#888] uppercase text-xs tracking-wider">Created</TableHead>
+            <TableHead className="text-right text-[#888] uppercase text-xs tracking-wider">
+              Actions
+            </TableHead>
           </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+        </TableHeader>
+        <TableBody>
+          {leads.map((lead) => (
+            <TableRow key={lead.id} className="border-[#1f1f1f] hover:bg-[#0a0a0a]">
+              <TableCell>
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${lead.name}`}
+                  checked={selectedIds.has(lead.id)}
+                  onChange={(e) => toggleLead(lead.id, e.target.checked)}
+                  className="h-4 w-4 accent-white"
+                />
+              </TableCell>
+              <TableCell className="font-medium text-white">{lead.name}</TableCell>
+              <TableCell className="text-[#ccc]">{lead.phone ?? "—"}</TableCell>
+              <TableCell className="text-[#ccc]">{lead.email ?? "—"}</TableCell>
+              <TableCell className="text-[#ccc]">{lead.source ?? "—"}</TableCell>
+              <TableCell>
+                <StatusSelect id={lead.id} status={lead.status} />
+              </TableCell>
+              <TableCell className="text-[#888]">{formatDate(lead.created_at)}</TableCell>
+              <TableCell className="text-right">
+                <div className="inline-flex items-center gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setEmailTargets([lead])}
+                    className="inline-flex items-center gap-1 text-xs text-[#aaa] hover:text-white transition-colors"
+                  >
+                    <Mail className="h-3.5 w-3.5" />
+                    Email
+                  </button>
+                  <ConvertButton lead={lead} families={families} />
+                </div>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      </div>
+
+      {emailTargets && (
+        <EmailLeadsDialog
+          targets={emailTargets}
+          gymName={gymName}
+          onClose={() => setEmailTargets(null)}
+        />
+      )}
     </div>
   );
 }

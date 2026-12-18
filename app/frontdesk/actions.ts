@@ -96,7 +96,7 @@ export async function checkInStudent(
       const uid = authMapping.auth_user_id as string;
       await updateStreakOnCheckin(uid, gymId);
       await awardPoints(uid, gymId, 25, PointReason.CLASS_CHECKIN);
-      await checkAndAwardBadges(uid, gymId);
+      await checkAndAwardBadges(uid, gymId, student.id);
       // Challenge progress: increment class_count counters, then evaluate all
       // types (streak + points_earned are derived from passport at eval time).
       await updateClassCountProgress(uid, gymId);

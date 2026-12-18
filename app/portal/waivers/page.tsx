@@ -1,19 +1,17 @@
-import { getCurrentStudentIdentity } from "@/lib/auth/current-student";
+import { redirect } from "next/navigation";
+import { getCurrentStudentIdentityState } from "@/lib/auth/current-student";
 import { getPortalWaivers } from "../actions";
 import { PortalWaivers } from "@/components/portal/portal-waivers";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { NoStudentProfile } from "@/components/portal/no-student-profile";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Waivers · MatFlow Portal" };
 
 export default async function PortalWaiversPage() {
-  const identity = await getCurrentStudentIdentity();
-
-  if (!identity) {
-    return (
-      <PortalWaivers templates={[]} signedWaivers={[]} studentName="" />
-    );
-  }
+  const { authenticated, identity } = await getCurrentStudentIdentityState();
+  if (!authenticated) redirect("/login");
+  if (!identity) return <NoStudentProfile />;
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const admin = createAdminClient() as any;
