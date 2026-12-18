@@ -10,7 +10,6 @@ import {
   Copy,
   CreditCard,
   Database,
-  ExternalLink,
   Globe,
   Loader2,
   PartyPopper,
@@ -45,6 +44,7 @@ import {
   clearDemoData,
   loadDemoData,
 } from "@/app/(dashboard)/dashboard/demo-actions";
+import { ImportClient } from "@/components/import/import-client";
 import type { MembershipInterval } from "@/lib/supabase/types";
 import { cn } from "@/lib/utils";
 
@@ -283,7 +283,12 @@ export function OnboardingWizard({
       <TopBar step={step} />
 
       <div className="flex-1 flex items-start justify-center px-4 py-8 md:py-12">
-        <div className="w-full max-w-2xl space-y-8">
+        <div
+          className={cn(
+            "w-full space-y-8",
+            step === 3 ? "max-w-5xl" : "max-w-2xl",
+          )}
+        >
           <ProgressHeader step={step} />
 
           {step === 1 && (
@@ -658,52 +663,9 @@ function Step3() {
       icon={Upload}
       eyebrow="Step 3 of 6 · Optional"
       title="Bring your roster from Mindbody."
-      description="If you're switching from Mindbody, MatFlow can import your current students, plans, and belt ranks from a CSV export. You can do this now or any time later from Settings."
+      description="If you're switching from Mindbody, MatFlow can import your current students, plans, and belt ranks from a CSV export — right here, without leaving the wizard. You can also skip this and import any time later from Settings → Import."
     >
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <a
-          href="/settings/import"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="group rounded-md border border-white/40 bg-white/5 hover:bg-white/10 transition-colors p-5"
-        >
-          <div className="flex items-center gap-3">
-            <div className="h-10 w-10 grid place-items-center rounded-md bg-white text-black">
-              <Upload className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-white">
-                Import from Mindbody
-              </p>
-              <p className="text-xs text-[#aaa]">
-                Drop a CSV, map columns, preview before importing.
-              </p>
-            </div>
-          </div>
-          <div className="mt-4 inline-flex items-center gap-1 text-xs text-[#ccc] group-hover:text-white">
-            Open the importer
-            <ExternalLink className="h-3 w-3" />
-          </div>
-        </a>
-
-        <div className="rounded-md border border-[#1f1f1f] bg-[#0a0a0a] p-5">
-          <div className="flex items-center gap-3">
-            <div className="h-10 w-10 grid place-items-center rounded-md border border-[#222] bg-black text-[#ccc]">
-              <ArrowRight className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-white">Skip for now</p>
-              <p className="text-xs text-[#aaa]">
-                Add students manually or import later from Settings → Import.
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <p className="text-xs text-[#666] mt-5">
-        Tip: open the importer in a new tab so you can keep this wizard open.
-      </p>
+      <ImportClient embedded />
     </StepCard>
   );
 }

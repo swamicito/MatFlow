@@ -56,7 +56,7 @@ const STEP_LABEL: Record<Step, string> = {
 
 const STEP_ORDER: Step[] = ["upload", "map", "preview", "done"];
 
-export function ImportClient() {
+export function ImportClient({ embedded = false }: { embedded?: boolean }) {
   const [step, setStep] = useState<Step>("upload");
   const [file, setFile] = useState<File | null>(null);
   const [headers, setHeaders] = useState<string[]>([]);
@@ -165,38 +165,61 @@ export function ImportClient() {
     <div className="space-y-8">
       <ImportProgressBar active={pending} />
 
-      <header className="flex items-end justify-between gap-4 flex-wrap">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-semibold tracking-tight">
-            Import from Mindbody
-          </h1>
-          <p className="text-sm text-[#aaa] mt-1">
-            Upload a CSV exported from Mindbody (Clients, Members, or Pricing
-            Options). MatFlow auto-detects columns, lets you preview every
-            row, and only writes after you confirm.
-          </p>
-        </div>
-        <div className="flex gap-2">
+      {embedded ? (
+        <div className="flex items-center justify-end gap-2 flex-wrap">
           <a
             href="/api/import/sample"
             download
-            className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-[#222] text-sm text-[#ccc] hover:bg-[#111] hover:text-white transition-colors"
+            className="inline-flex items-center gap-2 h-9 px-3 rounded-md border border-[#222] text-xs text-[#ccc] hover:bg-[#111] hover:text-white transition-colors"
           >
-            <Download className="h-4 w-4" />
+            <Download className="h-3.5 w-3.5" />
             Download Sample CSV
           </a>
           {step !== "upload" && (
             <Button
               variant="outline"
               onClick={reset}
-              className="border-[#222] bg-transparent text-[#ccc] hover:bg-[#111] hover:text-white"
+              className="border-[#222] bg-transparent text-[#ccc] hover:bg-[#111] hover:text-white h-9 px-3 text-xs"
             >
-              <RefreshCw className="h-4 w-4 mr-2" />
+              <RefreshCw className="h-3.5 w-3.5 mr-2" />
               Start over
             </Button>
           )}
         </div>
-      </header>
+      ) : (
+        <header className="flex items-end justify-between gap-4 flex-wrap">
+          <div>
+            <h1 className="text-2xl md:text-3xl font-semibold tracking-tight">
+              Import from Mindbody
+            </h1>
+            <p className="text-sm text-[#aaa] mt-1">
+              Upload a CSV exported from Mindbody (Clients, Members, or Pricing
+              Options). MatFlow auto-detects columns, lets you preview every
+              row, and only writes after you confirm.
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <a
+              href="/api/import/sample"
+              download
+              className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-[#222] text-sm text-[#ccc] hover:bg-[#111] hover:text-white transition-colors"
+            >
+              <Download className="h-4 w-4" />
+              Download Sample CSV
+            </a>
+            {step !== "upload" && (
+              <Button
+                variant="outline"
+                onClick={reset}
+                className="border-[#222] bg-transparent text-[#ccc] hover:bg-[#111] hover:text-white"
+              >
+                <RefreshCw className="h-4 w-4 mr-2" />
+                Start over
+              </Button>
+            )}
+          </div>
+        </header>
+      )}
 
       <Stepper current={step} />
 
@@ -232,7 +255,7 @@ export function ImportClient() {
       )}
 
       {step === "done" && finalResult && (
-        <DoneStep result={finalResult} onReset={reset} />
+        <DoneStep result={finalResult} onReset={reset} embedded={embedded} />
       )}
 
       {pending && progressLabel && (
@@ -870,9 +893,11 @@ function PreviewStep({
 function DoneStep({
   result,
   onReset,
+  embedded = false,
 }: {
   result: ImportResult;
   onReset: () => void;
+  embedded?: boolean;
 }) {
   const t = result.totals;
   const success = result.ok && !result.fatal;
@@ -950,14 +975,16 @@ function DoneStep({
             </div>
           )}
 
-          <div className="flex gap-2 mt-6 flex-wrap">
-            <a
-              href="/students"
-              className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-white text-black hover:bg-white/90 text-sm font-medium transition-colors"
-            >
-              View Students
-              <ArrowRight className="h-4 w-4" />
-            </a>
+          <div className="flex gap-2 mt-6 flex-wrap items-center">
+            {!embedded && (
+              <a
+                href="/students"
+                className="inline-flex items-center gap-2 h-10 px-4 rounded-md bg-white text-black hover:bg-white/90 text-sm font-medium transition-colors"
+              >
+                View Students
+                <ArrowRight className="h-4 w-4" />
+              </a>
+            )}
             <Button
               variant="outline"
               onClick={onReset}
@@ -966,6 +993,11 @@ function DoneStep({
               <Upload className="h-4 w-4 mr-2" />
               Import another file
             </Button>
+            {embedded && success && (
+              <p className="text-xs text-[#888]">
+                Roster imported — press <span className="text-white font-medium">Continue</span> below to finish setting up.
+              </p>
+            )}
           </div>
         </CardContent>
       </Card>
