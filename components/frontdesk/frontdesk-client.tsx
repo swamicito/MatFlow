@@ -18,7 +18,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { checkInStudent, appendStudentNote } from "@/app/frontdesk/actions";
+import { checkInStudent } from "@/app/frontdesk/actions";
 import { createStudent, saveWaiver } from "@/app/(dashboard)/students/actions";
 import { captureUtmFromUrl, getStoredUtm, clearStoredUtm } from "@/lib/utm";
 import { DEFAULT_CLASS, relativeTime } from "@/lib/checkin";
@@ -89,8 +89,14 @@ export function FrontdeskClient({
     belt: "white" as BeltRank,
   });
 
-  // Sign-waiver step (entered automatically after New Client creation)
+  // Sign-waiver step (entered automatically after New Client creation, or when
+  // an unsigned student attempts check-in). The queue holds the ids of every
+  // required template the student still owes — all of them must be signed
+  // before check-in proceeds.
   const [pendingStudent, setPendingStudent] = useState<{ id: string; name: string } | null>(null);
+  const [waiverQueue, setWaiverQueue] = useState<string[]>([]);
+  const [waiverTotal, setWaiverTotal] = useState(0);
+  const [waiverOrigin, setWaiverOrigin] = useState<"new-client" | "checkin">("new-client");
   const [waiverTemplateId, setWaiverTemplateId] = useState("");
   const [swAgreed, setSwAgreed] = useState(false);
   const [swSignedByName, setSwSignedByName] = useState("");
@@ -143,29 +149,79 @@ export function FrontdeskClient({
     () => waiverTemplates.filter((t) => t.enabled && t.body?.trim()),
     [waiverTemplates],
   );
+  const requiredTemplates = useMemo(
+    () => activeWaiverTemplates.filter((t) => t.required),
+    [activeWaiverTemplates],
+  );
   const selectedWaiverTemplate =
     activeWaiverTemplates.find((t) => t.id === waiverTemplateId) ??
-    activeWaiverTemplates.find((t) => t.required) ??
-    activeWaiverTemplates[0] ??
+    requiredTemplates[0] ??
     null;
-  const requiredWaiverConfigured = activeWaiverTemplates.some((t) => t.required);
+  const requiredWaiverConfigured = requiredTemplates.length > 0;
 
   function switchMode(m: Mode) {
     setMode(m);
     setError(null);
   }
 
-  function handleCheckIn(student: CheckinStudent) {
-    if (pending) return;
-    if (!student.has_waiver) { setWarnTarget(student); return; }
-    doCheckIn(student.id);
+  /** Templates the student still owes: every required template with no matching signature. */
+  function unsignedRequired(signedKeys: string[]) {
+    const keys = new Set(signedKeys);
+    return requiredTemplates.filter(
+      (t) =>
+        !keys.has(`id:${t.id}`) &&
+        !keys.has(`name:${t.name.trim().toLowerCase()}`),
+    );
   }
 
-  function doCheckIn(studentId: string) {
+  /** Enter the waiver-signing flow for a student: queue every unsigned required template. */
+  function startWaiverFlow(
+    student: { id: string; name: string },
+    signedKeys: string[],
+    origin: "new-client" | "checkin" = "checkin",
+  ) {
+    const queue = unsignedRequired(signedKeys).map((t) => t.id);
+    if (queue.length === 0) return false;
+    setPendingStudent({ id: student.id, name: student.name });
+    setWaiverOrigin(origin);
+    setWaiverQueue(queue);
+    setWaiverTotal(queue.length);
+    setWaiverTemplateId(queue[0]);
+    setSwAgreed(false);
+    setSwSignedByName(student.name);
+    setSwHasInk(false);
+    switchMode("sign-waiver");
+    setTimeout(() => swPadRef.current?.clear(), 50);
+    return true;
+  }
+
+  function handleCheckIn(student: CheckinStudent) {
+    if (pending) return;
+    if (!student.has_waiver && requiredWaiverConfigured) { setWarnTarget(student); return; }
+    doCheckIn(student.id, student);
+  }
+
+  function doCheckIn(studentId: string, student?: CheckinStudent) {
     setError(null);
     startTransition(async () => {
       const r = await checkInStudent(studentId, DEFAULT_CLASS);
-      if (!r.ok) { setError(r.error); return; }
+      if (!r.ok) {
+        // Server-side waiver enforcement — route into the signing flow.
+        if (r.error.startsWith("WAIVER_REQUIRED") && student) {
+          const entered = startWaiverFlow(
+            { id: student.id, name: student.full_name },
+            student.signedWaiverKeys,
+          );
+          if (entered) return;
+          // Client state was stale (server says unsigned, client disagrees) —
+          // refresh data and surface the enforcement message.
+          router.refresh();
+          setError(r.error.replace(/^WAIVER_REQUIRED:/, ""));
+          return;
+        }
+        setError(r.error);
+        return;
+      }
       setSuccess({ name: r.data.student_name, context: "checkin" });
       setQuery("");
       router.refresh();
@@ -193,37 +249,16 @@ export function FrontdeskClient({
       if (!r.ok) { setError(r.error); return; }
       clearStoredUtm();
       setNc({ name: "", email: "", phone: "", belt: "white" });
-      if (activeWaiverTemplates.length === 0) {
-        await checkInStudent(r.data.id, DEFAULT_CLASS);
-        setSuccess({ name: r.data.name, context: "new-client" });
-        router.refresh();
-        return;
+      // New students have signed nothing — when required waivers exist they
+      // must sign every one before their first check-in. No skip path.
+      if (startWaiverFlow({ id: r.data.id, name: r.data.name }, [], "new-client")) return;
+      const ci = await checkInStudent(r.data.id, DEFAULT_CLASS);
+      if (!ci.ok && ci.error.startsWith("WAIVER_REQUIRED")) {
+        // A required template appeared after page load — enforce it now.
+        if (startWaiverFlow({ id: r.data.id, name: r.data.name }, [], "new-client")) return;
       }
-      const defaultTpl =
-        activeWaiverTemplates.find((t) => t.required) ?? activeWaiverTemplates[0];
-      setPendingStudent({ id: r.data.id, name: r.data.name });
-      setWaiverTemplateId(defaultTpl?.id ?? "");
-      setSwAgreed(false);
-      setSwSignedByName(r.data.name);
-      setSwHasInk(false);
-      switchMode("sign-waiver");
-      setTimeout(() => swPadRef.current?.clear(), 50);
-    });
-  }
-
-  function handleSkipWaiver() {
-    if (!pendingStudent) return;
-    const student = pendingStudent;
-    setError(null);
-    setPendingStudent(null);
-    switchMode("search");
-    const skipNote = `⚠ Waiver skipped at front desk on ${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}. Follow up required.`;
-    startTransition(async () => {
-      await Promise.all([
-        checkInStudent(student.id, DEFAULT_CLASS),
-        appendStudentNote(student.id, skipNote),
-      ]);
-      setSuccess({ name: student.name, context: "new-client" });
+      if (!ci.ok) { setError(ci.error.replace(/^WAIVER_REQUIRED:/, "")); return; }
+      setSuccess({ name: r.data.name, context: "new-client" });
       router.refresh();
     });
   }
@@ -237,19 +272,38 @@ export function FrontdeskClient({
       return;
     }
     const dataUrl = swHasInk ? swPadRef.current?.toDataURL() ?? null : null;
+    const student = pendingStudent;
+    const justSignedId = selectedWaiverTemplate.id;
     setError(null);
     startTransition(async () => {
       const r = await saveWaiver({
-        student_id: pendingStudent.id,
-        template_id: selectedWaiverTemplate.id,
+        student_id: student.id,
+        template_id: justSignedId,
         agreed: swAgreed,
         signature_data: dataUrl,
-        signed_by_name: swSignedByName.trim() || pendingStudent.name,
+        signed_by_name: swSignedByName.trim() || student.name,
       });
       if (!r.ok) { setError(r.error); return; }
-      await checkInStudent(pendingStudent.id, DEFAULT_CLASS);
-      setSuccess({ name: pendingStudent.name, context: "new-client" });
+
+      // Advance the queue — every required template must be signed before
+      // check-in. If more remain, reset the form for the next one.
+      const remaining = waiverQueue.filter((id) => id !== justSignedId);
+      if (remaining.length > 0) {
+        setWaiverQueue(remaining);
+        setWaiverTemplateId(remaining[0]);
+        setSwAgreed(false);
+        setSwHasInk(false);
+        swPadRef.current?.clear();
+        return;
+      }
+
+      // All required waivers signed — check-in is now permitted server-side.
+      const ci = await checkInStudent(student.id, DEFAULT_CLASS);
+      if (!ci.ok) { setError(ci.error.replace(/^WAIVER_REQUIRED:/, "")); return; }
+      setSuccess({ name: student.name, context: waiverOrigin });
       setPendingStudent(null);
+      setWaiverQueue([]);
+      setWaiverTotal(0);
       setSwHasInk(false);
       switchMode("search");
       router.refresh();
@@ -495,21 +549,18 @@ export function FrontdeskClient({
             {mode === "sign-waiver" && pendingStudent && (
               <div className="max-w-lg space-y-5">
 
-                {/* Template selector */}
+                {/* Required-waiver progress — the queue is fixed, no switching or skipping */}
                 {selectedWaiverTemplate && (
-                  <div className="space-y-2">
-                    <p className="text-[11px] uppercase tracking-widest text-[#555]">Waiver</p>
-                    <select
-                      value={selectedWaiverTemplate.id}
-                      onChange={(e) => setWaiverTemplateId(e.target.value)}
-                      className="w-full h-12 px-4 rounded-2xl bg-[#0a0a0a] border border-[#222] text-sm text-white outline-none focus:border-white/25 transition-colors appearance-none"
-                    >
-                      {activeWaiverTemplates.map((t) => (
-                        <option key={t.id} value={t.id} className="bg-black">
-                          {t.name}{t.required ? " (required)" : ""}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="flex items-center justify-between rounded-2xl border border-[#222] bg-[#0a0a0a] px-4 py-3">
+                    <div>
+                      <p className="text-[11px] uppercase tracking-widest text-[#555]">Required waiver</p>
+                      <p className="text-sm font-semibold text-white mt-0.5">{selectedWaiverTemplate.name}</p>
+                    </div>
+                    {waiverTotal > 1 && (
+                      <span className="text-xs font-semibold text-[#888] tabular-nums">
+                        {waiverTotal - waiverQueue.length + 1} of {waiverTotal}
+                      </span>
+                    )}
                   </div>
                 )}
 
@@ -568,17 +619,8 @@ export function FrontdeskClient({
                   </p>
                 </div>
 
-                {/* Actions */}
+                {/* Actions — signing is mandatory; there is no skip path for required waivers */}
                 <div className="flex gap-3">
-                  {selectedWaiverTemplate && !selectedWaiverTemplate.required && (
-                    <button
-                      onClick={handleSkipWaiver}
-                      disabled={pending}
-                      className="flex-1 h-12 rounded-2xl border border-[#222] text-sm text-[#888] hover:text-white hover:border-[#333] transition-colors"
-                    >
-                      Skip for now
-                    </button>
-                  )}
                   <button
                     onClick={handleSaveWaiver}
                     disabled={pending || !selectedWaiverTemplate || !swAgreed || (!swSignedByName.trim() && !swHasInk)}
@@ -588,9 +630,29 @@ export function FrontdeskClient({
                       ? <Loader2 className="h-4 w-4 animate-spin" />
                       : <Check className="h-4 w-4" strokeWidth={3} />
                     }
-                    Save Signature
+                    {waiverQueue.length > 1 ? "Sign & Continue" : "Sign & Check In"}
                   </button>
                 </div>
+                <p className="text-center text-xs text-[#555]">
+                  A signed waiver is required before check-in.
+                </p>
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => {
+                    // Abandon the flow entirely — no check-in happens. The
+                    // student record (if just created) stays unsigned and can
+                    // never be checked in until the waiver is signed.
+                    setPendingStudent(null);
+                    setWaiverQueue([]);
+                    setWaiverTotal(0);
+                    setSwHasInk(false);
+                    switchMode("search");
+                  }}
+                  className="w-full text-center text-xs text-[#666] hover:text-white transition-colors disabled:opacity-40"
+                >
+                  Cancel — don&apos;t check in
+                </button>
 
               </div>
             )}
@@ -758,8 +820,8 @@ export function FrontdeskClient({
               <p className="text-2xl font-bold text-white">{warnTarget.full_name}</p>
               <p className="text-base text-amber-300 mt-2 font-semibold">No waiver on file</p>
               <p className="text-sm text-[#888] mt-1">
-                This student has never signed a liability waiver.
-                Checking them in may create legal exposure.
+                A signed liability waiver is required before check-in.
+                Have them sign now — it takes about 20 seconds.
               </p>
             </div>
             <div className="flex gap-3">
@@ -771,23 +833,17 @@ export function FrontdeskClient({
               </button>
               <button
                 onClick={() => {
-                  if (requiredWaiverConfigured && selectedWaiverTemplate) {
-                    setPendingStudent({ id: warnTarget.id, name: warnTarget.full_name });
-                    setWaiverTemplateId(selectedWaiverTemplate.id);
-                    setSwSignedByName(warnTarget.full_name);
-                    setSwAgreed(false);
-                    setSwHasInk(false);
-                    setWarnTarget(null);
-                    switchMode("sign-waiver");
-                  } else {
-                    const id = warnTarget.id;
-                    setWarnTarget(null);
-                    doCheckIn(id);
-                  }
+                  const target = warnTarget;
+                  setWarnTarget(null);
+                  startWaiverFlow(
+                    { id: target.id, name: target.full_name },
+                    target.signedWaiverKeys,
+                    "checkin",
+                  );
                 }}
                 className="flex-1 h-12 rounded-2xl bg-amber-500 text-black text-sm font-bold hover:bg-amber-400 active:scale-[0.98] transition-all"
               >
-                {requiredWaiverConfigured ? "Sign Waiver" : "Check In Anyway"}
+                Sign Waiver
               </button>
             </div>
           </div>

@@ -24,7 +24,10 @@ export type CheckinStudent = Pick<
   "id" | "full_name" | "phone" | "belt_rank" | "status"
 > & {
   last_checked_in_at: string | null;
+  /** True only when EVERY enabled+required template is signed (or none exist). */
   has_waiver: boolean;
+  /** Keys of signed waivers: "id:<template uuid>" and/or "name:<lowercased type>". */
+  signedWaiverKeys: string[];
 };
 
 export type RecentCheckin = {
@@ -152,17 +155,29 @@ export default async function FrontdeskPage() {
       const requiredTemplates = waiverTemplates.filter(
         (t) => t.required && Boolean(t.body?.trim()),
       );
-      const requiredIds = new Set(requiredTemplates.map((t) => t.id));
-      const requiredNames = new Set(
-        requiredTemplates.map((t) => t.name.trim().toLowerCase()),
-      );
-      const studentsWithWaiver = new Set<string>();
+
+      // Per-student signed keys — a student is compliant only when EVERY
+      // required template has a matching signature (by template id, or by the
+      // waiver_type name snapshot for rows signed before templates existed).
+      const keysByStudent = new Map<string, Set<string>>();
       for (const w of waiversRes.data ?? []) {
-        const signedRequired =
-          requiredTemplates.length === 0 ||
-          (w.waiver_template_id && requiredIds.has(w.waiver_template_id)) ||
-          requiredNames.has(String(w.waiver_type ?? "").toLowerCase());
-        if (signedRequired) studentsWithWaiver.add(w.student_id as string);
+        const sid = w.student_id as string;
+        const set = keysByStudent.get(sid) ?? new Set<string>();
+        if (w.waiver_template_id) set.add(`id:${w.waiver_template_id}`);
+        const nm = String(w.waiver_type ?? "").trim().toLowerCase();
+        if (nm) set.add(`name:${nm}`);
+        keysByStudent.set(sid, set);
+      }
+
+      function waiverComplete(sid: string): boolean {
+        if (requiredTemplates.length === 0) return true;
+        const keys = keysByStudent.get(sid);
+        if (!keys) return false;
+        return requiredTemplates.every(
+          (t) =>
+            keys.has(`id:${t.id}`) ||
+            keys.has(`name:${t.name.trim().toLowerCase()}`),
+        );
       }
 
       const latestByStudent: Record<string, string> = {};
@@ -179,7 +194,8 @@ export default async function FrontdeskPage() {
       students = studentRows.map((s) => ({
         ...s,
         last_checked_in_at: latestByStudent[s.id] ?? null,
-        has_waiver: studentsWithWaiver.has(s.id),
+        has_waiver: waiverComplete(s.id),
+        signedWaiverKeys: Array.from(keysByStudent.get(s.id) ?? []),
       }));
 
       recentCheckins = (recentRes.data ?? []).map((a: any) => ({
@@ -198,10 +214,15 @@ export default async function FrontdeskPage() {
         student_name: nameById.get(a.student_id) ?? "Unknown",
         class_type: a.class_type,
         checked_in_at: a.checked_in_at,
-        has_waiver: studentsWithWaiver.has(a.student_id),
+        has_waiver: waiverComplete(a.student_id),
       }));
     } else {
-      students = studentRows.map((s) => ({ ...s, last_checked_in_at: null, has_waiver: false }));
+      students = studentRows.map((s) => ({
+        ...s,
+        last_checked_in_at: null,
+        has_waiver: true,
+        signedWaiverKeys: [] as string[],
+      }));
     }
   }
 

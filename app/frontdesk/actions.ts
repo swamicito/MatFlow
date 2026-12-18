@@ -65,6 +65,53 @@ export async function checkInStudent(
   if (!student) return { ok: false, error: "Student not found." };
   // ──────────────────────────────────────────────────────────────────────────
 
+  // ── Waiver enforcement (server-side backstop) ────────────────────────────
+  // When the gym has enabled, required waiver templates, EVERY one of them
+  // must be signed before this student can be checked in. The front-desk UI
+  // routes unsigned students into the signing flow first — this guard is the
+  // backstop so enforcement never depends on client behavior.
+  const { data: requiredRows } = await supabase
+    .from("waiver_templates")
+    .select("id, name, body")
+    .eq("gym_id", gymId)
+    .eq("enabled", true)
+    .eq("required", true);
+
+  const enforcedTemplates = (requiredRows ?? []).filter(
+    (t: any) => Boolean(t.body?.trim()),
+  );
+
+  if (enforcedTemplates.length > 0) {
+    const { data: signedRows } = await supabase
+      .from("waivers")
+      .select("waiver_template_id, waiver_type")
+      .eq("student_id", student.id);
+
+    const signedIds = new Set(
+      (signedRows ?? []).map((w: any) => w.waiver_template_id).filter(Boolean),
+    );
+    const signedNames = new Set(
+      (signedRows ?? []).map((w: any) =>
+        String(w.waiver_type ?? "").trim().toLowerCase(),
+      ),
+    );
+    const unsignedCount = enforcedTemplates.filter(
+      (t: any) =>
+        !signedIds.has(t.id) &&
+        !signedNames.has(String(t.name ?? "").trim().toLowerCase()),
+    ).length;
+
+    if (unsignedCount > 0) {
+      return {
+        ok: false,
+        error: `WAIVER_REQUIRED:${student.full_name} must sign the required waiver${
+          unsignedCount > 1 ? "s" : ""
+        } before checking in.`,
+      };
+    }
+  }
+  // ──────────────────────────────────────────────────────────────────────────
+
   const { data: row, error } = await supabase
     .from("attendance")
     .insert({
