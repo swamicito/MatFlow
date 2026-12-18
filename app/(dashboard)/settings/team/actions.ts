@@ -242,7 +242,13 @@ export async function inviteTeamMember(
     email: normalized,
     options: { redirectTo: `${site}/auth/callback?next=/dashboard` },
   });
-  const magicLink = linkData?.properties?.action_link ?? `${site}/login`;
+  // Link directly at our callback with the hashed token — the Supabase-hosted
+  // action_link delivers tokens in the URL hash fragment, which the server
+  // cannot read, so invitees would land on an error page with no session.
+  const inviteToken = linkData?.properties?.hashed_token as string | undefined;
+  const magicLink = inviteToken
+    ? `${site}/auth/callback?token_hash=${encodeURIComponent(inviteToken)}&type=magiclink&next=/dashboard`
+    : `${site}/login`;
 
   const result = await sendEmail({
     to: normalized,

@@ -171,11 +171,23 @@ async function generateMagicLink(supabase: any, email: string): Promise<string |
       return null;
     }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const link = (data as any)?.properties?.action_link ?? null;
-    if (!link) {
-      console.warn(`[provision/magic-link] generateLink succeeded but action_link is missing — data keys: ${Object.keys(data ?? {}).join(", ")}`);
+    const props = (data as any)?.properties;
+    // Link DIRECTLY to our own auth callback with the hashed token.
+    // The Supabase-hosted action_link delivers tokens in the URL hash
+    // fragment, which no server can read — the callback would redirect to
+    // /login?error=missing_code and the new owner's first-ever experience
+    // is an error page with no session. verifyOtp(token_hash) is the
+    // canonical server-side verification for generated links.
+    const tokenHash = props?.hashed_token as string | undefined;
+    if (!tokenHash) {
+      console.warn(`[provision/magic-link] generateLink succeeded but hashed_token is missing — data keys: ${Object.keys(data ?? {}).join(", ")}`);
+      return null;
     }
-    return link;
+    return (
+      `${CANONICAL_URL}/auth/callback` +
+      `?token_hash=${encodeURIComponent(tokenHash)}` +
+      `&type=magiclink&next=/dashboard`
+    );
   } catch (err) {
     console.error(`[provision/magic-link] generateLink threw unexpectedly:`, err);
     return null;

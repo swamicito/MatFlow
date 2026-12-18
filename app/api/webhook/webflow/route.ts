@@ -4,8 +4,29 @@ import { extractUtmFromPayload } from "@/lib/utm-server";
 
 export async function POST(request: NextRequest) {
   try {
+    // ── Parse JSON or HTML-form posts ──────────────────────────────────────
+    // Native HTML forms post application/x-www-form-urlencoded (or multipart
+    // when a file input exists); fetch()/Zapier/Webflow send JSON. Accept
+    // both so any website can integrate without custom scripting.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const body: Record<string, any> = await request.json();
+    let body: Record<string, any> = {};
+    const contentType = request.headers.get("content-type") ?? "";
+    if (contentType.includes("application/x-www-form-urlencoded") || contentType.includes("multipart/form-data")) {
+      const formData = await request.formData();
+      formData.forEach((value, key) => {
+        if (typeof value === "string") body[key] = value;
+      });
+    } else {
+      body = await request.json();
+    }
+
+    // ── Honeypot spam trap ─────────────────────────────────────────────────
+    // Bots fill every field, humans never see the hidden one. Silently
+    // accept-and-drop so spammers get no signal. "_gotcha" is the common
+    // convention; "_hp" is our documented field name.
+    if ((body._hp ?? "").trim() || (body._gotcha ?? "").trim()) {
+      return NextResponse.json({ success: true });
+    }
 
     // ── Required fields ────────────────────────────────────────────────────
     const name  = (body.name  ?? "").trim();
