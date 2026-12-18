@@ -14,6 +14,7 @@ import {
   Download,
   Eye,
   Pen,
+  RefreshCw,
   Trash2,
   Users,
   UserMinus,
@@ -57,6 +58,8 @@ import {
   addStudentToFamily,
   createFamily,
   deleteWaiver,
+  getWaiverPdfDownloadUrl,
+  regenerateWaiverPdf,
   removeStudentFromFamily,
   saveWaiver,
   updateBeltProgress,
@@ -1307,6 +1310,28 @@ function WaiversSection({
     });
   }
 
+  function onDownloadPdf(w: Waiver) {
+    startTransition(async () => {
+      const result = await getWaiverPdfDownloadUrl(w.id);
+      if (!result.ok) {
+        alert(result.error);
+        return;
+      }
+      window.open(result.data.url, "_blank", "noopener,noreferrer");
+    });
+  }
+
+  function onRegeneratePdf(w: Waiver) {
+    startTransition(async () => {
+      const result = await regenerateWaiverPdf(w.id);
+      if (!result.ok) {
+        alert(result.error);
+        return;
+      }
+      router.refresh();
+    });
+  }
+
   return (
     <section className="space-y-3">
       <div className="flex items-center justify-between">
@@ -1351,18 +1376,26 @@ function WaiversSection({
                 </p>
               </div>
               <div className="flex items-center gap-1.5">
-                {w.pdf_url && (
-                  <a
-                    href={w.pdf_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    download
-                    className="h-8 w-8 grid place-items-center rounded-md border border-[#222] text-emerald-400 hover:bg-emerald-500/10 hover:border-emerald-500/40 transition-colors"
+                {(w.pdf_path || w.pdf_url) ? (
+                  <button
+                    onClick={() => onDownloadPdf(w)}
+                    disabled={pending}
+                    className="h-8 w-8 grid place-items-center rounded-md border border-[#222] text-emerald-400 hover:bg-emerald-500/10 hover:border-emerald-500/40 transition-colors disabled:opacity-40"
                     aria-label="Download signed PDF"
                     title="Download signed PDF"
                   >
                     <Download className="h-3.5 w-3.5" />
-                  </a>
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => onRegeneratePdf(w)}
+                    disabled={pending}
+                    className="h-8 w-8 grid place-items-center rounded-md border border-amber-500/40 text-amber-400 hover:bg-amber-500/10 transition-colors disabled:opacity-40"
+                    aria-label="Generate signed PDF"
+                    title="No PDF stored — click to generate it"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  </button>
                 )}
                 <button
                   onClick={() => setViewing(w)}

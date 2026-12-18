@@ -41,7 +41,7 @@ export default async function WaiversPage() {
     if (studentIds.length > 0) {
       const { data: waiverRows } = await supabase
         .from("waivers")
-        .select("id, student_id, waiver_type, signed_at, signed_by_name, pdf_url")
+        .select("id, student_id, waiver_type, signed_at, signed_by_name, pdf_url, pdf_path")
         .in("student_id", studentIds)
         .order("signed_at", { ascending: false })
         .limit(500);
@@ -55,6 +55,7 @@ export default async function WaiversPage() {
           signed_at: w.signed_at,
           signed_by_name: w.signed_by_name ?? null,
           pdf_url: w.pdf_url ?? null,
+          pdf_path: w.pdf_path ?? null,
         });
         typeCounts[w.waiver_type] = (typeCounts[w.waiver_type] ?? 0) + 1;
       });

@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentStudentIdentity } from "@/lib/auth/current-student";
 import { waiverTypeLabel } from "@/lib/students";
+import { getRequestEvidence } from "@/lib/request-evidence";
 import { requireConnectedGym } from "@/lib/stripe-connect";
 import { creditsForProduct, expiresAt, type ProductType } from "@/lib/shop";
 import type { BeltRank } from "@/lib/supabase/types";
@@ -768,6 +769,7 @@ export type PortalWaiver = {
   signed_at: string;
   signed_by_name: string | null;
   pdf_url: string | null;
+  has_pdf: boolean;
   signature_data: string | null;
   waiver_title_snapshot: string | null;
   waiver_body_snapshot: string | null;
@@ -805,7 +807,7 @@ export async function getPortalWaivers(studentId: string): Promise<{
 
   const { data: waiverRows } = await admin
     .from("waivers")
-    .select("id, waiver_type, waiver_template_id, waiver_title_snapshot, waiver_body_snapshot, signed_at, signed_by_name, pdf_url, signature_data")
+    .select("id, waiver_type, waiver_template_id, waiver_title_snapshot, waiver_body_snapshot, signed_at, signed_by_name, pdf_url, pdf_path, signature_data")
     .eq("student_id", studentId)
     .order("signed_at", { ascending: false });
 
@@ -815,6 +817,7 @@ export async function getPortalWaivers(studentId: string): Promise<{
     signed_at: w.signed_at,
     signed_by_name: w.signed_by_name ?? null,
     pdf_url: w.pdf_url ?? null,
+    has_pdf: Boolean(w.pdf_path || w.pdf_url),
     signature_data: w.signature_data ?? null,
     waiver_title_snapshot: w.waiver_title_snapshot ?? null,
     waiver_body_snapshot: w.waiver_body_snapshot ?? null,
@@ -859,6 +862,48 @@ export async function getPortalWaivers(studentId: string): Promise<{
   return { templates, signedWaivers, gymId };
 }
 
+/**
+ * Issues a short-lived signed URL for one of the current student's own
+ * waiver PDFs. The bucket is private; access is verified per request.
+ */
+export async function getPortalWaiverPdfUrl(
+  waiverId: string,
+): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  const identity = await getCurrentStudentIdentity();
+  if (!identity) return { ok: false, error: "Not authenticated." };
+
+  const admin = createAdminClient() as any;
+
+  const { data: waiver } = await admin
+    .from("waivers")
+    .select("id, student_id, pdf_path")
+    .eq("id", waiverId)
+    .eq("student_id", identity.studentId)
+    .maybeSingle();
+
+  if (!waiver) return { ok: false, error: "Waiver not found." };
+
+  const { data: student } = await admin
+    .from("students")
+    .select("gym_id")
+    .eq("id", identity.studentId)
+    .maybeSingle();
+  if (!student?.gym_id) return { ok: false, error: "Student not found." };
+
+  const path =
+    (waiver.pdf_path as string | null) ??
+    `${student.gym_id}/${identity.studentId}/${waiver.id}.pdf`;
+
+  const { data, error } = await admin.storage
+    .from("signed-waivers")
+    .createSignedUrl(path, 120);
+
+  if (error || !data?.signedUrl) {
+    return { ok: false, error: "No signed PDF is stored for this waiver yet." };
+  }
+  return { ok: true, url: data.signedUrl as string };
+}
+
 export async function savePortalWaiver(input: {
   template_id: string;
   agreed: boolean;
@@ -897,6 +942,8 @@ export async function savePortalWaiver(input: {
     return { ok: false, error: "This waiver is no longer available." };
   }
 
+  const evidence = await getRequestEvidence();
+
   const { data, error } = await admin
     .from("waivers")
     .insert({
@@ -907,6 +954,9 @@ export async function savePortalWaiver(input: {
       waiver_body_snapshot: template.body,
       signature_data: input.signature_data ?? null,
       signed_by_name: input.signed_by_name.trim(),
+      ip_address: evidence.ip,
+      user_agent: evidence.userAgent,
+      student_name_snapshot: student.full_name as string,
     })
     .select("id, signed_at")
     .single();
@@ -942,10 +992,16 @@ export async function savePortalWaiver(input: {
       waiverBody: template.body as string,
       gymName: (gymRes?.data?.name as string | null) ?? null,
       pdfTemplateBytes,
+      evidence: {
+        studentName: student.full_name as string,
+        ipAddress: evidence.ip,
+        userAgent: evidence.userAgent,
+        waiverId: data.id as string,
+      },
     });
 
     await admin.storage
-      .createBucket("signed-waivers", { public: true })
+      .createBucket("signed-waivers", { public: false })
       .catch(() => {});
     const pdfPath = `${student.gym_id as string}/${studentId}/${data.id as string}.pdf`;
     const { error: uploadErr } = await admin.storage
@@ -953,18 +1009,14 @@ export async function savePortalWaiver(input: {
       .upload(pdfPath, pdfBytes, { contentType: "application/pdf", upsert: true });
 
     if (!uploadErr) {
-      const { data: urlData } = admin.storage
-        .from("signed-waivers")
-        .getPublicUrl(pdfPath);
-      if (urlData?.publicUrl) {
-        await admin
-          .from("waivers")
-          .update({ pdf_url: urlData.publicUrl })
-          .eq("id", data.id);
-      }
+      await admin
+        .from("waivers")
+        .update({ pdf_path: pdfPath })
+        .eq("id", data.id);
     }
   } catch {
-    // PDF generation is non-critical — waiver record already saved
+    // PDF generation is non-critical — waiver record already saved.
+    // It can be regenerated later from the stored snapshots.
   }
 
   revalidatePath("/portal/waivers");

@@ -18,7 +18,7 @@ import {
   type SignaturePadHandle,
 } from "@/components/students/signature-pad";
 import { waiverTypeLabel, formatDate } from "@/lib/students";
-import { savePortalWaiver } from "@/app/portal/actions";
+import { savePortalWaiver, getPortalWaiverPdfUrl } from "@/app/portal/actions";
 import type { PortalWaiver, PortalWaiverTemplate } from "@/app/portal/actions";
 
 export function PortalWaivers({
@@ -224,17 +224,24 @@ export function PortalWaivers({
                       <Eye className="h-3.5 w-3.5" />
                     </button>
                   )}
-                  {w.pdf_url && (
-                    <a
-                      href={w.pdf_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      download
-                      className="h-8 w-8 grid place-items-center rounded-lg border border-[#222] text-emerald-400 hover:bg-emerald-500/10 hover:border-emerald-500/40 transition-colors"
+                  {w.has_pdf && (
+                    <button
+                      onClick={() => {
+                        startTransition(async () => {
+                          const result = await getPortalWaiverPdfUrl(w.id);
+                          if (!result.ok) {
+                            alert(result.error);
+                            return;
+                          }
+                          window.open(result.url, "_blank", "noopener,noreferrer");
+                        });
+                      }}
+                      disabled={pending}
+                      className="h-8 w-8 grid place-items-center rounded-lg border border-[#222] text-emerald-400 hover:bg-emerald-500/10 hover:border-emerald-500/40 transition-colors disabled:opacity-40"
                       title="Download PDF"
                     >
                       <Download className="h-3.5 w-3.5" />
-                    </a>
+                    </button>
                   )}
                 </div>
               </div>

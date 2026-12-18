@@ -1416,11 +1416,14 @@ export type Database = {
         Row: {
           id: string
           ip_address: string | null
+          pdf_path: string | null
           pdf_url: string | null
           signature_data: string | null
           signed_at: string
           signed_by_name: string | null
           student_id: string
+          student_name_snapshot: string | null
+          user_agent: string | null
           waiver_body_snapshot: string | null
           waiver_template_id: string | null
           waiver_title_snapshot: string | null
@@ -1429,11 +1432,14 @@ export type Database = {
         Insert: {
           id?: string
           ip_address?: string | null
+          pdf_path?: string | null
           pdf_url?: string | null
           signature_data?: string | null
           signed_at?: string
           signed_by_name?: string | null
           student_id: string
+          student_name_snapshot?: string | null
+          user_agent?: string | null
           waiver_body_snapshot?: string | null
           waiver_template_id?: string | null
           waiver_title_snapshot?: string | null
@@ -1442,11 +1448,14 @@ export type Database = {
         Update: {
           id?: string
           ip_address?: string | null
+          pdf_path?: string | null
           pdf_url?: string | null
           signature_data?: string | null
           signed_at?: string
           signed_by_name?: string | null
           student_id?: string
+          student_name_snapshot?: string | null
+          user_agent?: string | null
           waiver_body_snapshot?: string | null
           waiver_template_id?: string | null
           waiver_title_snapshot?: string | null

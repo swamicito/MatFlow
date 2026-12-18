@@ -23,6 +23,7 @@ import {
   type WaiverTemplateRow,
   type SignedWaiverRow,
 } from "@/app/(dashboard)/settings/waivers/actions";
+import { getWaiverPdfDownloadUrl } from "@/app/(dashboard)/students/actions";
 
 const inputCls =
   "w-full rounded-lg border border-[#222] bg-black px-3 py-2 text-sm text-white placeholder:text-[#555] focus:outline-none focus:border-[#444]";
@@ -378,15 +379,22 @@ export function WaiversAdmin({
                     {new Date(waiver.signed_at).toLocaleString()}
                   </p>
                 </div>
-                {waiver.pdf_url && (
-                  <a
-                    href={waiver.pdf_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                {(waiver.pdf_path || waiver.pdf_url) && (
+                  <button
+                    onClick={() => {
+                      startTransition(async () => {
+                        const result = await getWaiverPdfDownloadUrl(waiver.id);
+                        if (!result.ok) {
+                          toast.error(result.error);
+                          return;
+                        }
+                        window.open(result.data.url, "_blank", "noopener,noreferrer");
+                      });
+                    }}
                     className="rounded-lg border border-[#222] px-3 py-1.5 text-xs text-[#bbb] hover:text-white"
                   >
                     PDF
-                  </a>
+                  </button>
                 )}
               </div>
             ))

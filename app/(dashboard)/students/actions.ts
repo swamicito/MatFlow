@@ -4,6 +4,7 @@
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentGymId } from "@/lib/auth/current-gym";
+import { getRequestEvidence } from "@/lib/request-evidence";
 import {
   ADULT_BELTS,
   STUDENT_STATUSES,
@@ -529,7 +530,7 @@ export async function saveWaiver(
 
   const { data: ownedStudent } = await supabase
     .from("students")
-    .select("id")
+    .select("id, full_name")
     .eq("id", input.student_id)
     .eq("gym_id", gymId)
     .maybeSingle();
@@ -550,6 +551,8 @@ export async function saveWaiver(
     return { ok: false, error: "Add a waiver in Settings before signing." };
   }
 
+  const evidence = await getRequestEvidence();
+
   const { data, error } = await supabase
     .from("waivers")
     .insert({
@@ -560,6 +563,9 @@ export async function saveWaiver(
       waiver_body_snapshot: template.body,
       signature_data: input.signature_data ?? null,
       signed_by_name: input.signed_by_name.trim(),
+      ip_address: evidence.ip,
+      user_agent: evidence.userAgent,
+      student_name_snapshot: ownedStudent.full_name as string,
     })
     .select("id, signed_at")
     .single();
@@ -569,7 +575,7 @@ export async function saveWaiver(
   }
 
   try {
-    const pdfUrl = await generateAndStoreSignedPdf(supabase, {
+    const pdfPath = await generateAndStoreSignedPdf(supabase, {
       waiverId: data.id as string,
       studentId: input.student_id,
       signatureData: input.signature_data ?? null,
@@ -578,12 +584,19 @@ export async function saveWaiver(
       waiverType: template.name as string,
       waiverBody: template.body as string,
       templateId: input.template_id ?? null,
+      evidence: {
+        studentName: ownedStudent.full_name as string,
+        ipAddress: evidence.ip,
+        userAgent: evidence.userAgent,
+        waiverId: data.id as string,
+      },
     });
-    if (pdfUrl) {
-      await supabase.from("waivers").update({ pdf_url: pdfUrl }).eq("id", data.id);
+    if (pdfPath) {
+      await supabase.from("waivers").update({ pdf_path: pdfPath }).eq("id", data.id);
     }
   } catch {
-    // PDF generation is non-critical — waiver record is already saved
+    // PDF generation is non-critical — waiver record is already saved.
+    // Staff can regenerate it later from the student detail dialog.
   }
 
   revalidatePath("/students");
@@ -604,6 +617,7 @@ async function generateAndStoreSignedPdf(
     waiverType: string;
     waiverBody?: string | null;
     templateId?: string | null;
+    evidence?: import("@/lib/pdf/sign-waiver").SigningEvidence;
   },
 ): Promise<string | null> {
   const studentRes = await supabase
@@ -666,10 +680,11 @@ async function generateAndStoreSignedPdf(
     waiverBody: opts.waiverBody ?? null,
     gymName: (gymRes?.data?.name as string | null) ?? null,
     pdfTemplateBytes,
+    evidence: opts.evidence,
   });
 
   await supabase.storage
-    .createBucket(SIGNED_BUCKET, { public: true })
+    .createBucket(SIGNED_BUCKET, { public: false })
     .catch(() => {});
 
   const path = `${student.gym_id}/${opts.studentId}/${opts.waiverId}.pdf`;
@@ -678,10 +693,7 @@ async function generateAndStoreSignedPdf(
     .upload(path, pdfBytes, { contentType: "application/pdf", upsert: true });
   if (uploadErr) return null;
 
-  const { data: urlData } = supabase.storage
-    .from(SIGNED_BUCKET)
-    .getPublicUrl(path);
-  return (urlData?.publicUrl as string) ?? null;
+  return path;
 }
 
 export async function deleteWaiver(id: string): Promise<ActionResult> {
@@ -721,4 +733,119 @@ export async function deleteWaiver(id: string): Promise<ActionResult> {
   if (error) return { ok: false, error: error.message };
   revalidatePath("/students");
   return { ok: true };
+}
+
+// ───────────────────────── Signed PDF access ─────────────────────────
+
+/**
+ * Resolves a waiver row and verifies it belongs to a student in the active
+ * gym. Shared by the download and regenerate actions.
+ */
+async function getOwnedWaiver(waiverId: string) {
+  const supabase = createAdminClient() as any;
+  const gymId = await getCurrentGymId();
+  if (!gymId) return { error: "No active gym." as const };
+
+  const { data: waiver } = await supabase
+    .from("waivers")
+    .select(
+      "id, student_id, waiver_type, waiver_template_id, waiver_title_snapshot, waiver_body_snapshot, signature_data, signed_by_name, signed_at, pdf_path, ip_address, user_agent, student_name_snapshot",
+    )
+    .eq("id", waiverId)
+    .maybeSingle();
+
+  if (!waiver) return { error: "Waiver not found." as const };
+
+  const { data: student } = await supabase
+    .from("students")
+    .select("id, full_name, gym_id")
+    .eq("id", waiver.student_id)
+    .eq("gym_id", gymId)
+    .maybeSingle();
+
+  if (!student) {
+    return { error: "Waiver does not belong to a student in this gym." as const };
+  }
+
+  return { supabase, waiver, student, gymId };
+}
+
+/**
+ * Issues a short-lived signed URL for the stored waiver PDF. The bucket is
+ * private — signed waivers are legal documents containing PII and must never
+ * be publicly reachable.
+ */
+export async function getWaiverPdfDownloadUrl(
+  waiverId: string,
+): Promise<ActionResult<{ url: string }>> {
+  const res = await getOwnedWaiver(waiverId);
+  if (!("waiver" in res)) {
+    return { ok: false, error: (res as { error?: string }).error ?? "Waiver not found." };
+  }
+  const { supabase, waiver, student } = res as any;
+
+  const path =
+    (waiver.pdf_path as string | null) ??
+    `${student.gym_id}/${waiver.student_id}/${waiver.id}.pdf`;
+
+  const { data, error } = await supabase.storage
+    .from(SIGNED_BUCKET)
+    .createSignedUrl(path, 120);
+
+  if (error || !data?.signedUrl) {
+    return { ok: false, error: "No signed PDF is stored for this waiver yet." };
+  }
+  return { ok: true, data: { url: data.signedUrl as string } };
+}
+
+/**
+ * Regenerates the signed PDF from the immutable snapshots stored on the
+ * waiver row. Covers rows whose original generation failed and rows signed
+ * before the evidence block existed. Never touches the waiver record itself.
+ */
+export async function regenerateWaiverPdf(
+  waiverId: string,
+): Promise<ActionResult> {
+  const res = await getOwnedWaiver(waiverId);
+  if (!("waiver" in res)) {
+    return { ok: false, error: (res as { error?: string }).error ?? "Waiver not found." };
+  }
+  const { supabase, waiver, student } = res as any;
+
+  if (!waiver.waiver_body_snapshot?.trim() && !waiver.waiver_type) {
+    return { ok: false, error: "This waiver has no stored text snapshot to render." };
+  }
+
+  try {
+    const pdfPath = await generateAndStoreSignedPdf(supabase, {
+      waiverId: waiver.id as string,
+      studentId: waiver.student_id as string,
+      signatureData: (waiver.signature_data as string | null) ?? null,
+      signedByName: (waiver.signed_by_name as string | null) ?? (student.full_name as string),
+      signedAt: waiver.signed_at as string,
+      waiverType: (waiver.waiver_title_snapshot as string | null) ?? (waiver.waiver_type as string),
+      waiverBody: (waiver.waiver_body_snapshot as string | null) ?? null,
+      templateId: (waiver.waiver_template_id as string | null) ?? null,
+      evidence: {
+        studentName:
+          (waiver.student_name_snapshot as string | null) ?? (student.full_name as string),
+        ipAddress: (waiver.ip_address as string | null) ?? null,
+        userAgent: (waiver.user_agent as string | null) ?? null,
+        waiverId: waiver.id as string,
+      },
+    });
+
+    if (!pdfPath) {
+      return { ok: false, error: "PDF upload failed — try again." };
+    }
+
+    await supabase.from("waivers").update({ pdf_path: pdfPath }).eq("id", waiver.id);
+    revalidatePath("/students");
+    return { ok: true };
+  } catch (e) {
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : "PDF generation failed.",
+    };
+  }
 }

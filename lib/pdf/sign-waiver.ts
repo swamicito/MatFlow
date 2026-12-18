@@ -4,6 +4,23 @@ function pdfSafe(text: string): string {
   return text.replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, "?");
 }
 
+export type SigningEvidence = {
+  /** Name of the student the waiver covers (may differ from signer, e.g. guardian). */
+  studentName?: string | null;
+  /** IP address captured server-side at signing time. */
+  ipAddress?: string | null;
+  /** User agent captured server-side at signing time. */
+  userAgent?: string | null;
+  /** Waiver record UUID — unique reference for audit lookups. */
+  waiverId?: string | null;
+};
+
+function truncateMiddle(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const half = Math.floor((max - 1) / 2);
+  return `${text.slice(0, half)}…${text.slice(text.length - half)}`;
+}
+
 export async function generateSignedWaiverPdf(opts: {
   signatureDataUrl: string | null;
   signerName: string;
@@ -12,6 +29,7 @@ export async function generateSignedWaiverPdf(opts: {
   waiverBody?: string | null;
   gymName: string | null;
   pdfTemplateBytes?: Uint8Array | null;
+  evidence?: SigningEvidence;
 }): Promise<Uint8Array> {
   // ── Attempt to overlay onto the original template PDF ───────────────────
   if (opts.signatureDataUrl && opts.pdfTemplateBytes && opts.pdfTemplateBytes.length > 0) {
@@ -42,6 +60,7 @@ async function overlaySignatureOnTemplate(opts: {
   waiverType: string;
   gymName: string | null;
   pdfTemplateBytes: Uint8Array;
+  evidence?: SigningEvidence;
 }): Promise<Uint8Array | null> {
   const doc = await PDFDocument.load(opts.pdfTemplateBytes);
 
@@ -178,8 +197,8 @@ async function overlaySignatureOnTemplate(opts: {
     color: rgb(0.7, 0.7, 0.7),
   });
 
-  // "Electronically signed via MatFlow"
-  lastPage.drawText("Electronically signed via MatFlow", {
+  // "Electronically signed via MatFlow" + legal statement merged onto one line
+  lastPage.drawText("Electronically signed via MatFlow — legally binding.", {
     x: margin,
     y: 38,
     size: 8,
@@ -187,17 +206,41 @@ async function overlaySignatureOnTemplate(opts: {
     color: rgb(0.4, 0.4, 0.4),
   });
 
-  // Legal footer
-  lastPage.drawText(
-    "This document was electronically signed and is legally binding.",
-    {
+  // Signing evidence lines (audit trail) — small type inside the bottom band
+  const evidence = opts.evidence ?? {};
+  const evidenceLine1Parts: string[] = [];
+  if (evidence.studentName && evidence.studentName !== opts.signerName) {
+    evidenceLine1Parts.push(`Student covered: ${pdfSafe(evidence.studentName)}`);
+  }
+  if (evidence.waiverId) {
+    evidenceLine1Parts.push(`Ref: ${evidence.waiverId.slice(0, 8)}`);
+  }
+  if (evidenceLine1Parts.length > 0) {
+    lastPage.drawText(evidenceLine1Parts.join("   "), {
+      x: margin,
+      y: 27,
+      size: 7,
+      font: regularFont,
+      color: rgb(0.55, 0.55, 0.55),
+    });
+  }
+
+  const evidenceLine2Parts: string[] = [];
+  if (evidence.ipAddress) {
+    evidenceLine2Parts.push(`Signed from IP ${pdfSafe(evidence.ipAddress)}`);
+  }
+  if (evidence.userAgent) {
+    evidenceLine2Parts.push(pdfSafe(truncateMiddle(evidence.userAgent, 70)));
+  }
+  if (evidenceLine2Parts.length > 0) {
+    lastPage.drawText(evidenceLine2Parts.join("  ·  "), {
       x: margin,
       y: 16,
-      size: 7.5,
+      size: 7,
       font: regularFont,
-      color: rgb(0.6, 0.6, 0.6),
-    },
-  );
+      color: rgb(0.55, 0.55, 0.55),
+    });
+  }
 
   return doc.save();
 }
@@ -212,9 +255,26 @@ async function generateStandaloneDocument(opts: {
   waiverType: string;
   waiverBody?: string | null;
   gymName: string | null;
+  evidence?: SigningEvidence;
 }): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
-  let page = doc.addPage([612, 792]); // US Letter
+  const PAGE_W = 612;
+  const PAGE_H = 792; // US Letter
+  // Explicit white background: PDF pages are transparent by default and some
+  // dark-mode viewers render them black, which would hide black text on a
+  // legal document.
+  const addPage = () => {
+    const p = doc.addPage([PAGE_W, PAGE_H]);
+    p.drawRectangle({
+      x: 0,
+      y: 0,
+      width: PAGE_W,
+      height: PAGE_H,
+      color: rgb(1, 1, 1),
+    });
+    return p;
+  };
+  let page = addPage();
   const { width, height } = page.getSize();
 
   const boldFont = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -281,7 +341,7 @@ async function generateStandaloneDocument(opts: {
 
   for (const line of bodyLines) {
     if (y < 190) {
-      page = doc.addPage([612, 792]);
+      page = addPage();
       y = height - margin;
     }
     if (line) {
@@ -298,7 +358,7 @@ async function generateStandaloneDocument(opts: {
   y -= 16;
 
   if (y < 210) {
-    page = doc.addPage([612, 792]);
+    page = addPage();
     y = height - margin;
   }
 
@@ -385,6 +445,7 @@ async function generateStandaloneDocument(opts: {
       width: dims.width,
       height: dims.height,
     });
+    y = imgY - 14;
   } else {
     // Typed legal name is a valid electronic signature path.
     page.drawRectangle({
@@ -403,6 +464,69 @@ async function generateStandaloneDocument(opts: {
       color: rgb(0, 0, 0),
     });
     y -= 66;
+  }
+
+  // ── Signing evidence (audit trail) ───────────────────────────────────────
+  // Rendered directly beneath the signature block so anyone reading the
+  // document sees who signed, for whom, when, from where, and the unique
+  // record reference — the details that matter in a dispute.
+  const evidence = opts.evidence ?? {};
+  const evidenceRows: [string, string][] = [];
+  if (evidence.studentName && evidence.studentName !== opts.signerName) {
+    evidenceRows.push(["Student covered by this waiver", pdfSafe(evidence.studentName)]);
+  }
+  if (evidence.ipAddress) {
+    evidenceRows.push(["Signed from IP address", pdfSafe(evidence.ipAddress)]);
+  }
+  if (evidence.userAgent) {
+    evidenceRows.push(["Browser / device", pdfSafe(truncateMiddle(evidence.userAgent, 90))]);
+  }
+  if (evidence.waiverId) {
+    evidenceRows.push(["Waiver record reference", evidence.waiverId]);
+  }
+
+  if (evidenceRows.length > 0) {
+    if (y < 190) {
+      page = addPage();
+      y = height - margin;
+    }
+    y -= 26;
+    page.drawLine({
+      start: { x: margin, y },
+      end: { x: width - margin, y },
+      thickness: 0.5,
+      color: rgb(0.85, 0.85, 0.85),
+    });
+    y -= 18;
+    page.drawText("SIGNING EVIDENCE", {
+      x: margin,
+      y,
+      size: 8,
+      font: boldFont,
+      color: rgb(0.5, 0.5, 0.5),
+    });
+    y -= 16;
+    for (const [label, value] of evidenceRows) {
+      if (y < 80) {
+        page = addPage();
+        y = height - margin;
+      }
+      page.drawText(label, {
+        x: margin,
+        y,
+        size: 8,
+        font: regularFont,
+        color: rgb(0.55, 0.55, 0.55),
+      });
+      page.drawText(value, {
+        x: margin + 170,
+        y,
+        size: 8.5,
+        font: regularFont,
+        color: rgb(0.2, 0.2, 0.2),
+      });
+      y -= 14;
+    }
   }
 
   // "Electronically signed via MatFlow"

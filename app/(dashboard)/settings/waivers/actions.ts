@@ -31,6 +31,7 @@ export type SignedWaiverRow = {
   signed_at: string;
   signed_by_name: string | null;
   pdf_url: string | null;
+  pdf_path: string | null;
 };
 
 // ─────────────────── Create Template ───────────────────
