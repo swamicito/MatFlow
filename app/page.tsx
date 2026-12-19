@@ -561,6 +561,12 @@ export default function LandingPage() {
             <a href="#faq" className="hover:text-[#888] transition-colors">
               FAQ
             </a>
+            <Link href="/terms" className="hover:text-[#888] transition-colors">
+              Terms
+            </Link>
+            <Link href="/privacy" className="hover:text-[#888] transition-colors">
+              Privacy
+            </Link>
           </nav>
           <p className="text-[11px] text-[#2a2a2a]">
             © {new Date().getFullYear()} MatFlow. All rights reserved.
