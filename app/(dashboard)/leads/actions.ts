@@ -2,6 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { revalidatePath } from "next/cache";
+import { fireLeadWelcome } from "@/lib/automation/fire-lead-welcome";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentGymId } from "@/lib/auth/current-gym";
 import { requirePermission } from "@/lib/auth/current-role";
@@ -102,7 +103,7 @@ export async function createLead(input: CreateLeadInput): Promise<ActionResult> 
   const gymId = await getCurrentGymId();
   if (!gymId) return { ok: false, error: "No active gym. Complete onboarding first." };
 
-  const { error } = await supabase.from("leads").insert({
+  const { data: inserted, error } = await supabase.from("leads").insert({
     gym_id: gymId,
     name: input.name.trim(),
     email: input.email?.trim() || null,
@@ -118,9 +119,22 @@ export async function createLead(input: CreateLeadInput): Promise<ActionResult> 
     landing_page: input.landing_page ?? null,
     referrer:     input.referrer     ?? null,
     source_label: input.source_label ?? null,
-  });
+  }).select("id").single();
 
   if (error) return { ok: false, error: error.message };
+
+  if (inserted?.id) {
+    // Awaited — see note in the webhook route; serverless freezes floating work.
+    await fireLeadWelcome({
+      gymId,
+      lead: {
+        id: inserted.id as string,
+        name: input.name.trim(),
+        email: input.email?.trim() || null,
+        phone: input.phone?.trim() || null,
+      },
+    }).catch((e) => console.error("[leads] welcome fire error:", e));
+  }
 
   revalidatePath("/leads");
   return { ok: true };

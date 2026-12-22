@@ -54,6 +54,7 @@ const RULE_ICONS: Record<AutomationRuleKey, React.ComponentType<{ className?: st
   re_engagement: RefreshCw,
   fourth_class: Zap,
   ten_visits: Zap,
+  manual_payment_reminder: Mail,
 };
 
 export function AutomationClient({ initial }: { initial: AutomationState }) {

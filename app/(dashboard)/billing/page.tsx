@@ -86,6 +86,56 @@ export default async function BillingPage() {
   const trialingCount = enriched.filter((m) => m.status === "trialing").length;
   const pastDueCount = pastDue.length;
 
+  // ── Upcoming collections ────────────────────────────────────────────────
+  // One entry per membership: the next date money is expected. Manual unpaid
+  // memberships whose period start has passed are already owed → "overdue".
+  const todayIso = new Date().toISOString().slice(0, 10);
+  type CollectionEntry = import("@/components/billing/collections-calendar").CollectionEntry;
+  const collections: CollectionEntry[] = enriched.flatMap((m: any): CollectionEntry[] => {
+    const amount = m.effective_price_cents;
+    const base = {
+      student_name: m.student_name,
+      plan_name: m.plan_name,
+      amount_cents: amount,
+    };
+    if (["cash", "zelle"].includes(m.payment_method)) {
+      if (m.manual_payment_status === "paid") {
+        // Paid through period end — next collection due when the next period begins.
+        if (!m.manual_period_end) return [];
+        if (m.manual_period_end <= todayIso) return []; // cron will roll it; nothing to show yet
+        return [{
+          ...base,
+          date: m.manual_period_end,
+          method: m.payment_method as "cash" | "zelle",
+          kind: "upcoming" as const,
+        }];
+      }
+      // Unpaid: the currently-collecting period started at manual_period_start.
+      if (!m.manual_period_start) return [];
+      const overdue = m.manual_period_start <= todayIso;
+      return [{
+        ...base,
+        date: m.manual_period_start,
+        method: m.payment_method as "cash" | "zelle",
+        kind: overdue ? ("overdue" as const) : ("upcoming" as const),
+      }];
+    }
+    // Stripe subscriptions: next charge at current_period_end, unless canceling.
+    if (
+      (m.status === "active" || m.status === "trialing") &&
+      !m.cancel_at_period_end &&
+      m.current_period_end
+    ) {
+      return [{
+        ...base,
+        date: m.current_period_end.slice(0, 10),
+        method: "stripe" as const,
+        kind: "upcoming" as const,
+      }];
+    }
+    return [];
+  });
+
   return (
     <BillingOverview
       mrrCents={mrrCents}
@@ -95,6 +145,7 @@ export default async function BillingPage() {
       plansCount={plansCountRes.count ?? 0}
       active={active}
       pastDue={pastDue}
+      collections={collections}
       stripeConfigured={isStripeConfigured()}
     />
   );

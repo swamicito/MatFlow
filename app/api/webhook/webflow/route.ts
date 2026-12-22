@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { fireLeadWelcome } from "@/lib/automation/fire-lead-welcome";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { extractUtmFromPayload } from "@/lib/utm-server";
 
@@ -87,7 +88,7 @@ export async function POST(request: NextRequest) {
 
     // ── Insert lead ────────────────────────────────────────────────────────
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { error: insertError } = await (supabase as any).from("leads").insert({
+    const { data: inserted, error: insertError } = await (supabase as any).from("leads").insert({
       gym_id: gym.id,
       name,
       email,
@@ -104,7 +105,7 @@ export async function POST(request: NextRequest) {
       landing_page: attribution.landing_page,
       referrer:     attribution.referrer,
       source_label: attribution.source_label,
-    });
+    }).select("id").single();
 
     if (insertError) {
       console.error("[webflow webhook] insert error:", insertError);
@@ -112,6 +113,16 @@ export async function POST(request: NextRequest) {
         { success: false, error: insertError.message },
         { status: 500 },
       );
+    }
+
+    if (inserted?.id) {
+      // Awaited (not fire-and-forget): on serverless, floating promises can be
+      // frozen when the response flushes. The welcome send is one email/SMS —
+      // the added latency is trivial next to losing the message.
+      await fireLeadWelcome({
+        gymId: gym.id,
+        lead: { id: inserted.id as string, name, email, phone },
+      }).catch((e) => console.error("[webflow webhook] lead welcome fire error:", e));
     }
 
     return NextResponse.json({ success: true });

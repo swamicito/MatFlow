@@ -35,6 +35,7 @@ import {
 } from "@/app/(dashboard)/billing/actions";
 import { cn } from "@/lib/utils";
 import type { Database, MembershipInterval, MembershipStatus } from "@/lib/supabase/types";
+import { CollectionsCalendar, type CollectionEntry } from "@/components/billing/collections-calendar";
 
 type Membership = Database["public"]["Tables"]["memberships"]["Row"];
 
@@ -57,6 +58,7 @@ export function BillingOverview({
   plansCount,
   active,
   pastDue,
+  collections,
   stripeConfigured,
 }: {
   mrrCents: number;
@@ -66,6 +68,7 @@ export function BillingOverview({
   plansCount: number;
   active: EnrichedMembership[];
   pastDue: EnrichedMembership[];
+  collections: CollectionEntry[];
   stripeConfigured: boolean;
 }) {
   return (
@@ -115,6 +118,8 @@ export function BillingOverview({
           highlight={pastDueCount > 0}
         />
       </div>
+
+      <CollectionsCalendar collections={collections} />
 
       <SubscriptionsTable
         title="Active subscriptions"

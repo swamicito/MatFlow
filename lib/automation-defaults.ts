@@ -31,15 +31,12 @@ export const RULE_DEFINITIONS: RuleDefinition[] = [
 
 Thanks for reaching out to {{gym_name}}! We'd love to have you on the mats.
 
-Your free 30-minute intro class is ready — claim it here:
-{{intro_link}}
-
-Bring comfortable clothes, no experience needed. Our coaches will walk you through fundamentals and answer any questions.
+Your first intro class is on us — just reply to this email and we'll get you scheduled. Bring comfortable clothes, no experience needed.
 
 See you soon,
 The {{gym_name}} team`,
     default_sms_body:
-      "Hi {{first_name}}, this is {{gym_name}}. Welcome aboard! Claim your free intro class here: {{intro_link}}",
+      "Hi {{first_name}}, this is {{gym_name}}! Thanks for reaching out — your first intro class is on us. Reply here and we'll get you scheduled.",
     default_delay_minutes: 0,
     available_vars: ["gym_name", "student_name", "first_name", "intro_link"],
   },
@@ -82,15 +79,13 @@ Reply to this email and we'll get you on the schedule for a class that works bet
     default_email_subject: "We miss you on the mats, {{first_name}}",
     default_email_body: `Hi {{first_name}},
 
-It's been {{days_since}} days since we last saw you at {{gym_name}} and we wanted to check in.
-
-{{offer}}
+It's been {{days_since}} days since we last saw you at {{gym_name}} and we wanted to check in — everything okay?
 
 The mats are waiting whenever you're ready — reply and we'll get you on the schedule.
 
 — The {{gym_name}} team`,
     default_sms_body:
-      "Hi {{first_name}}, it's {{gym_name}}. Been {{days_since}} days — we'd love to see you back on the mats. {{offer}}",
+      "Hi {{first_name}}, it's {{gym_name}}. Been {{days_since}} days since your last class — we'd love to see you back on the mats!",
     default_delay_minutes: 0,
     available_vars: [
       "gym_name",
@@ -150,6 +145,38 @@ It helps us grow and reach more people who want to start their journey.
     default_delay_minutes: 0,
     available_vars: ["gym_name", "student_name", "first_name", "review_link"],
   },
+  {
+    key: "manual_payment_reminder",
+    name: "Cash/Zelle Payment Reminder",
+    trigger: "Manual-payment membership approaches or hits its due date",
+    description:
+      "For members who pay by cash or Zelle: a reminder a few days before the due date, and another on the due date itself. Owners receive a daily digest of who is due or overdue.",
+    default_enabled: true,
+    default_channel_email: true,
+    default_channel_sms: true,
+    default_email_subject: "Payment due {{when}} — {{gym_name}}",
+    default_email_body: `Hi {{first_name}},
+
+Your {{plan_name}} payment of {{amount}} is due {{when}} ({{due_date}}).
+
+{{payment_instructions}}
+
+Thank you!
+— {{gym_name}}`,
+    default_sms_body:
+      "Hi {{first_name}}, your {{gym_name}} payment of {{amount}} is due {{when}}. {{payment_instructions}}",
+    default_delay_minutes: 0,
+    available_vars: [
+      "gym_name",
+      "student_name",
+      "first_name",
+      "plan_name",
+      "amount",
+      "due_date",
+      "when",
+      "payment_instructions",
+    ],
+  },
 ];
 
 export const RULE_BY_KEY: Record<AutomationRuleKey, RuleDefinition> =
@@ -172,4 +199,9 @@ export const PREVIEW_VARS: Record<string, string> = {
   days_since: "21",
   offer_link: "https://matflow.app/offer/abc123",
   review_link: "https://g.page/r/abc123/review",
+  plan_name: "Monthly Membership",
+  amount: "$150.00",
+  due_date: "the 14th",
+  when: "in 3 days",
+  payment_instructions: "Zelle: pay@gym.com",
 };

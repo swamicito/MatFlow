@@ -1533,6 +1533,7 @@ export type Database = {
         | "re_engagement"
         | "fourth_class"
         | "ten_visits"
+        | "manual_payment_reminder"
       belt_rank:
         | "white"
         | "gray"
@@ -2148,6 +2149,7 @@ export const Constants = {
         "re_engagement",
         "fourth_class",
         "ten_visits",
+        "manual_payment_reminder",
       ],
       belt_rank: [
         "white",

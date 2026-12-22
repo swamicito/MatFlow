@@ -36,6 +36,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
+import { fireLeadWelcome } from "@/lib/automation/fire-lead-welcome";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { extractUtmFromPayload } from "@/lib/utm-server";
 
@@ -112,7 +113,7 @@ export async function POST(request: NextRequest) {
     const attribution = extractUtmFromPayload(body);
 
     // ── Insert lead ────────────────────────────────────────────────────────────
-    const { error: insertError } = await db.from("leads").insert({
+    const { data: inserted, error: insertError } = await db.from("leads").insert({
       gym_id: gymId,
       name,
       email,
@@ -128,7 +129,7 @@ export async function POST(request: NextRequest) {
       landing_page: attribution.landing_page,
       referrer:     attribution.referrer,
       source_label: attribution.source_label,
-    });
+    }).select("id").single();
 
     if (insertError) {
       console.error("[POST /api/leads] insert error:", insertError);
@@ -136,6 +137,14 @@ export async function POST(request: NextRequest) {
         { ok: false, error: insertError.message },
         { status: 500 },
       );
+    }
+
+    if (inserted?.id) {
+      // Awaited so serverless doesn't freeze the send before it completes.
+      await fireLeadWelcome({
+        gymId,
+        lead: { id: inserted.id as string, name, email, phone },
+      }).catch((e) => console.error("[POST /api/leads] welcome fire error:", e));
     }
 
     return NextResponse.json({ ok: true });
